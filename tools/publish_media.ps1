@@ -52,45 +52,30 @@ $Mp4Info = Get-Item $OutMp4
 Write-Host ("Generated MP4: {0} ({1:N2} MB)" -f $Mp4Info.FullName, ($Mp4Info.Length / 1MB))
 
 if ($PublishGhPages) {
-    Write-Host "==> [4/4] Publishing media assets to orphan gh-pages branch..."
-    $StageDir = Join-Path $ArtifactsDir "gh-pages-stage"
-    if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
-    New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
+    Write-Host "==> [4/4] Publishing media assets to gh-pages branch via GitHub Contents API..."
+    $GhCmd = "C:\Users\hakul\.gemini\config\plugins\github\skills\github\scripts\gh.cmd"
+    $TmpJson = Join-Path $ArtifactsDir "upload-payload.json"
 
-    $RemoteUrl = (git -C $RepoRoot remote get-url origin).Trim()
+    foreach ($file in (Get-ChildItem (Join-Path $MediaOutDir "$SliceId*"))) {
+        $remotePath = "media/$($file.Name)"
+        $existingSha = $null
+        $ErrorActionPreference = "Continue"
+        $shaOut = & $GhCmd api "repos/HakuLess/DemonKingDadSurvivors/contents/${remotePath}?ref=gh-pages" --jq ".sha" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $shaOut) { $existingSha = $shaOut.Trim() }
+        $ErrorActionPreference = "Stop"
 
-    $ErrorActionPreference = "Continue"
-    git -c http.version=HTTP/1.1 clone --depth 1 --branch gh-pages $RemoteUrl $StageDir 2>$null
-    $CloneExit = $LASTEXITCODE
-    $ErrorActionPreference = "Stop"
-
-    if ($CloneExit -ne 0) {
-        if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
-        New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
-        git -C $StageDir init | Out-Null
-        git -C $StageDir remote add origin $RemoteUrl
-    } else {
-        Remove-Item -Recurse -Force (Join-Path $StageDir ".git")
-        git -C $StageDir init | Out-Null
-        git -C $StageDir remote add origin $RemoteUrl
+        $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file.FullName))
+        $payload = @{
+            message = "chore(media): upload $($file.Name)"
+            branch  = "gh-pages"
+            content = $b64
+        }
+        if ($existingSha) { $payload["sha"] = $existingSha }
+        ($payload | ConvertTo-Json -Compress) | Set-Content -Path $TmpJson -Encoding Ascii
+        & $GhCmd api -X PUT "repos/HakuLess/DemonKingDadSurvivors/contents/$remotePath" --input $TmpJson --jq ".content.path" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Failed uploading $remotePath to gh-pages" }
+        Write-Host "Uploaded: $remotePath"
     }
-
-    $StageMedia = Join-Path $StageDir "media"
-    New-Item -ItemType Directory -Force -Path $StageMedia | Out-Null
-    Copy-Item -Force (Join-Path $MediaOutDir "$SliceId*") $StageMedia
-    Set-Content -Path (Join-Path $StageDir ".nojekyll") -Value "" -Encoding UTF8
-    Set-Content -Path (Join-Path $StageDir "index.html") -Value "<!doctype html><meta charset='utf-8'><title>DemonKingDadSurvivors Media</title><p>Preview media host for DemonKingDadSurvivors.</p>" -Encoding UTF8
-
-    git -C $StageDir checkout --orphan gh-pages | Out-Null
-    git -C $StageDir add -A
-    git -C $StageDir commit -m "chore(media): publish $SliceId showcase assets" | Out-Null
-    $pushed = $false
-    for ($attempt = 1; $attempt -le 4; $attempt++) {
-        git -C $StageDir -c http.version=HTTP/1.1 push -f origin gh-pages
-        if ($LASTEXITCODE -eq 0) { $pushed = $true; break }
-        Write-Host "Push attempt $attempt failed, retrying in 3s..."
-        Start-Sleep -Seconds 3
-    }
-    if (-not $pushed) { throw "Failed to push gh-pages branch after 4 attempts" }
+    Remove-Item -Force $TmpJson -ErrorAction SilentlyContinue
     Write-Host "Published to gh-pages successfully."
 }
