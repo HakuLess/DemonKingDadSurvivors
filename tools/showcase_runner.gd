@@ -7,14 +7,18 @@ var main_node: Node2D
 var player: PrototypePlayer
 var banner_label: Label
 var sim_time: float = 0.0
-var started: bool = false
-var wave1_spawned: bool = false
-var upgrade_picked_timer: float = 0.0
-var act3_triggered: bool = false
 
+var previewed_year18: bool = false
+var previewed_year1: bool = false
+var started: bool = false
+var act2_opened: bool = false
+var act3_spawned: bool = false
+var upgrade_hold_timer: float = 0.0
+
+var captured_chronicle: bool = false
 var captured_storm: bool = false
-var captured_upgrade: bool = false
-var captured_charger: bool = false
+var captured_cards: bool = false
+var captured_mixed: bool = false
 
 
 func _ready() -> void:
@@ -29,10 +33,10 @@ func _ready() -> void:
 	banner_layer.layer = 10
 	add_child(banner_layer)
 	var badge := PanelContainer.new()
-	badge.position = Vector2(835, 18)
+	badge.position = Vector2(825, 14)
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.08, 0.11, 0.18, 0.88)
-	style.border_color = Color(0.45, 0.75, 0.96, 0.85)
+	style.bg_color = Color(0.07, 0.10, 0.17, 0.90)
+	style.border_color = Color(0.46, 0.76, 0.98, 0.88)
 	style.set_border_width_all(1)
 	style.set_corner_radius_all(8)
 	style.content_margin_left = 14.0
@@ -43,8 +47,8 @@ func _ready() -> void:
 	banner_layer.add_child(badge)
 
 	banner_label = Label.new()
-	banner_label.text = "实机验收演示｜开始界面"
-	banner_label.add_theme_font_size_override("font_size", 16)
+	banner_label.text = "十八年编年选关｜第 1 年 ～ 第 18 年"
+	banner_label.add_theme_font_size_override("font_size", 15)
 	banner_label.modulate = Color("bfe9ff")
 	badge.add_child(banner_label)
 
@@ -52,11 +56,23 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	sim_time += delta
 
-	if not started and sim_time >= 1.25:
+	if not previewed_year18 and sim_time >= 0.95:
+		previewed_year18 = true
+		main_node.call("_select_year", 18)
+
+	if not previewed_year1 and sim_time >= 1.85:
+		previewed_year1 = true
+		main_node.call("_select_year", 1)
+
+	if not captured_chronicle and sim_time >= 2.20:
+		captured_chronicle = true
+		_save_shot("res://.artifacts/media/slice-02-chronicle.png")
+
+	if not started and sim_time >= 2.55:
 		started = true
-		main_node.call("_start_run")
-		banner_label.text = "阶段 1｜自动投射物 + 夏岚近身群斩"
-		_spawn_pack_around_player()
+		main_node.call("_start_run", 1)
+		banner_label.text = "第1年·风雪夜｜暗灭剑芒 + 第三剑·夏岚击退"
+		_spawn_act1_wave()
 		return
 
 	if not started:
@@ -65,48 +81,50 @@ func _process(delta: float) -> void:
 	var current_state := int(main_node.get("state"))
 	# RunState.UPGRADING == 3
 	if current_state == 3:
-		banner_label.text = "阶段 2｜经验升级三选一（强化夏岚范围）"
-		upgrade_picked_timer += delta
-		if not captured_upgrade and upgrade_picked_timer >= 0.45:
-			captured_upgrade = true
-			_save_shot("res://.artifacts/media/slice-01-upgrade.png")
-		if upgrade_picked_timer >= 1.45:
-			upgrade_picked_timer = 0.0
-			main_node.call("_choose_upgrade", "storm_wider")
-			if not act3_triggered:
-				act3_triggered = true
-				_enter_charger_showcase()
-			else:
-				banner_label.text = "阶段 3｜35秒后橙色冲锋敌预警与走位反击"
+		banner_label.text = "横向卡牌三选一｜独立技能 Icon 与六剑习得"
+		upgrade_hold_timer += delta
+		if not captured_cards and upgrade_hold_timer >= 0.55:
+			captured_cards = true
+			_save_shot("res://.artifacts/media/slice-02-cards.png")
+		if upgrade_hold_timer >= 1.75:
+			upgrade_hold_timer = 0.0
+			main_node.call("_choose_upgrade", "chongming")
+			player.apply_upgrade("chongming")
+			player.apply_upgrade("jian_shang")
+			main_node.call("_update_hud")
+			if not act3_spawned:
+				act3_spawned = true
+				_spawn_act3_mixed_battle()
 		return
 
-	if act3_triggered:
-		banner_label.text = "阶段 3｜35秒后橙色冲锋敌预警与走位反击"
-
-	if not act3_triggered and sim_time >= 9.2:
-		main_node.set("level", int(main_node.get("level")) + 1)
-		main_node.call("_open_upgrade")
+	if not act2_opened and sim_time >= 9.6:
+		act2_opened = true
+		main_node.set("level", maxi(int(main_node.get("level")), 2))
+		var forced: Array[String] = ["chongming", "anmie_damage", "guardian_bread"]
+		main_node.call("_open_upgrade", forced)
 		return
+
+	if act3_spawned:
+		banner_label.text = "第二剑·虫鸣环绕｜多兵种弹幕 & 悬赏统领精英"
 
 	if current_state == 1:
 		_drive_player_ai()
-		_check_keyframe_captures()
+		_check_combat_keyframes()
 
 
-func _check_keyframe_captures() -> void:
+func _check_combat_keyframes() -> void:
 	if not captured_storm and is_instance_valid(player):
-		if player.storm_effect_timer > 0.14 and player.storm_effect_timer < 0.28:
+		if player.storm_effect_timer > 0.16 and player.storm_effect_timer < 0.34:
 			captured_storm = true
-			_save_shot("res://.artifacts/media/slice-01-storm.png")
+			_save_shot("res://.artifacts/media/slice-02-storm.png")
 
-	if act3_triggered and not captured_charger:
+	if act3_spawned and not captured_mixed and sim_time >= 15.8:
 		for candidate in get_tree().get_nodes_in_group("enemies"):
 			var enemy := candidate as PrototypeEnemy
-			if enemy != null and enemy.movement_pattern == PrototypeEnemy.MovementPattern.CHARGER:
-				if enemy.dash_windup_timer > 0.12 and enemy.dash_windup_timer < 0.32:
-					captured_charger = true
-					_save_shot("res://.artifacts/media/slice-01-charger.png")
-					break
+			if enemy != null and (enemy.dash_windup_timer > 0.12 or get_tree().get_nodes_in_group("enemy_projectiles").size() >= 2):
+				captured_mixed = true
+				_save_shot("res://.artifacts/media/slice-02-mixed.png")
+				break
 
 
 func _save_shot(res_path: String) -> void:
@@ -115,49 +133,42 @@ func _save_shot(res_path: String) -> void:
 		img.save_png(ProjectSettings.globalize_path(res_path))
 
 
-func _spawn_pack_around_player() -> void:
-	if wave1_spawned:
-		return
-	wave1_spawned = true
-	var offsets := [
-		Vector2(118, -28),
-		Vector2(105, 58),
-		Vector2(-112, 42),
-		Vector2(-135, -75),
-		Vector2(45, 145),
-		Vector2(-55, -155),
-		Vector2(210, 95),
+func _spawn_act1_wave() -> void:
+	main_node.set("spawn_timer", 2.2)
+	var specs := [
+		{"pos": Vector2(115, -24), "type": PrototypeEnemy.Archetype.ASSASSIN},
+		{"pos": Vector2(102, 56), "type": PrototypeEnemy.Archetype.ASSASSIN},
+		{"pos": Vector2(-110, 40), "type": PrototypeEnemy.Archetype.ASSASSIN},
+		{"pos": Vector2(-132, -72), "type": PrototypeEnemy.Archetype.ASSASSIN},
+		{"pos": Vector2(185, -95), "type": PrototypeEnemy.Archetype.BEAST_CHARGER},
+		{"pos": Vector2(-190, 110), "type": PrototypeEnemy.Archetype.BEAST_CHARGER},
+		{"pos": Vector2(55, 155), "type": PrototypeEnemy.Archetype.ASSASSIN},
 	]
-	for pos in offsets:
-		var enemy := ENEMY_SCENE.instantiate() as PrototypeEnemy
-		main_node.add_child(enemy)
-		enemy.global_position = player.global_position + pos
-		enemy.configure(player, 82.0, 1, PrototypeEnemy.MovementPattern.CHASER)
-		enemy.defeated.connect(Callable(main_node, "_on_enemy_defeated"))
+	for sp in specs:
+		main_node.call("_spawn_specific_enemy", int(sp["type"]), player.global_position + Vector2(sp["pos"]))
 
 
-func _enter_charger_showcase() -> void:
-	banner_label.text = "阶段 3｜35秒后橙色冲锋敌预警与走位反击"
-	main_node.set("elapsed", 42.0)
-	var charger_configs := [
-		{"offset": Vector2(240, -65), "cd": 0.25},
-		{"offset": Vector2(-230, 90), "cd": 0.85},
-		{"offset": Vector2(175, 200), "cd": 1.35},
+func _spawn_act3_mixed_battle() -> void:
+	main_node.set("elapsed", 62.0)
+	main_node.get("spawned_elite_indices")[0] = true
+	var elite := main_node.call("_spawn_specific_enemy", PrototypeEnemy.Archetype.ELITE_WARDEN, player.global_position + Vector2(235, -45)) as PrototypeEnemy
+	if elite != null:
+		elite.dash_cooldown_timer = 0.65
+		elite.cast_cooldown_timer = 1.15
+
+	var wave := [
+		{"pos": Vector2(-235, -85), "type": PrototypeEnemy.Archetype.SPELLCASTER},
+		{"pos": Vector2(215, 145), "type": PrototypeEnemy.Archetype.SPELLCASTER},
+		{"pos": Vector2(-165, 105), "type": PrototypeEnemy.Archetype.HEAVY_GUARD},
+		{"pos": Vector2(150, -155), "type": PrototypeEnemy.Archetype.HEAVY_GUARD},
+		{"pos": Vector2(-210, 15), "type": PrototypeEnemy.Archetype.BEAST_CHARGER},
+		{"pos": Vector2(85, 185), "type": PrototypeEnemy.Archetype.ASSASSIN},
+		{"pos": Vector2(-95, -175), "type": PrototypeEnemy.Archetype.ASSASSIN},
 	]
-	for cfg in charger_configs:
-		var charger := ENEMY_SCENE.instantiate() as PrototypeEnemy
-		main_node.add_child(charger)
-		charger.global_position = player.global_position + Vector2(cfg["offset"])
-		charger.configure(player, 84.0, 2, PrototypeEnemy.MovementPattern.CHARGER)
-		charger.dash_cooldown_timer = float(cfg["cd"])
-		charger.defeated.connect(Callable(main_node, "_on_enemy_defeated"))
-
-	for extra_offset in [Vector2(-150, -125), Vector2(140, 125), Vector2(-95, 165)]:
-		var chaser := ENEMY_SCENE.instantiate() as PrototypeEnemy
-		main_node.add_child(chaser)
-		chaser.global_position = player.global_position + extra_offset
-		chaser.configure(player, 78.0, 1, PrototypeEnemy.MovementPattern.CHASER)
-		chaser.defeated.connect(Callable(main_node, "_on_enemy_defeated"))
+	for sp in wave:
+		var e := main_node.call("_spawn_specific_enemy", int(sp["type"]), player.global_position + Vector2(sp["pos"])) as PrototypeEnemy
+		if e != null and e.archetype == PrototypeEnemy.Archetype.SPELLCASTER:
+			e.cast_cooldown_timer = 0.35
 
 
 func _drive_player_ai() -> void:
@@ -180,23 +191,37 @@ func _drive_player_ai() -> void:
 			var perp := enemy.dash_direction.orthogonal()
 			if perp.dot(to_player) < 0.0:
 				perp = -perp
-			dodge += perp * 2.4
-		elif dist < 88.0 and dist > 0.01:
-			dodge += (to_player / dist) * ((92.0 - dist) / 92.0) * 1.5
+			dodge += perp * 2.5
+		elif dist < 96.0 and dist > 0.01:
+			dodge += (to_player / dist) * ((100.0 - dist) / 100.0) * 1.65
+
+	for proj in get_tree().get_nodes_in_group("enemy_projectiles"):
+		if not is_instance_valid(proj):
+			continue
+		var orb_proj := proj as Node2D
+		if orb_proj == null:
+			continue
+		var to_p := player.global_position - orb_proj.global_position
+		if to_p.length_squared() < 130.0 * 130.0:
+			var vel: Vector2 = orb_proj.get("velocity")
+			var sidestep := vel.normalized().orthogonal()
+			if sidestep.dot(to_p) < 0.0:
+				sidestep = -sidestep
+			dodge += sidestep * 2.2
 
 	for candidate in get_tree().get_nodes_in_group("experience_orbs"):
 		if not is_instance_valid(candidate):
 			continue
-		var orb := candidate as Node2D
-		if orb == null:
+		var xp_orb := candidate as Node2D
+		if xp_orb == null:
 			continue
-		var d2 := player.global_position.distance_squared_to(orb.global_position)
+		var d2 := player.global_position.distance_squared_to(xp_orb.global_position)
 		if d2 < best_orb_dist:
 			best_orb_dist = d2
-			seek_orb = player.global_position.direction_to(orb.global_position) * 0.85
+			seek_orb = player.global_position.direction_to(xp_orb.global_position) * 0.75
 
-	var orbit := Vector2.from_angle(sim_time * 1.15) * 0.45
-	var center_pull := -player.global_position / 450.0
+	var orbit := Vector2.from_angle(sim_time * 1.1) * 0.45
+	var center_pull := -player.global_position / 420.0
 	var desired := dodge + seek_orb + orbit + center_pull
 	if desired.length_squared() > 0.01:
 		player.move_override = desired.normalized()

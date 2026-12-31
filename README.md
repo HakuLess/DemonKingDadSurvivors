@@ -1,33 +1,28 @@
 # Demon King Dad Survivors
 
-A small Godot prototype for the Windows-focused survivors-like game described in `docs/PROJECT_BACKGROUND.md`.
+A Windows-focused survivors-like game in Godot 4.7.2 based on Pangu Chaos's novel *Demon King Dad* (《魔王奶爸》).
 
 ## Project planning
 
 - Version 1.0 scope: `docs/V1.0_SCOPE.md`
-- Active gameplay slice: `docs/V1.0_SLICE_01.md`
+- Active gameplay slice (Slice 02): `docs/V1.0_SLICE_02.md`
+- Historical gameplay slice (Slice 01): `docs/V1.0_SLICE_01.md`
 - Current prototype assumptions: `docs/PROTOTYPE_DESIGN.md`
 - Project direction and background: `docs/PROJECT_BACKGROUND.md`
 
 ## Run
 
-Double-click `open_godot_editor.cmd` or open this folder in Godot 4.7.2 and run the project. The current local editor is at `E:\DevTools\Godot\4.7.2\godot.exe`. The project uses GDScript and the standard Godot build.
-
-Godot runs in self-contained mode. Its editor data, settings, cache, and Windows x64 export templates are stored under `E:\DevTools\Godot\4.7.2\editor_data`.
+Double-click `open_godot_editor.cmd` or open this folder in Godot 4.7.2 (`E:\DevTools\Godot\4.7.2\godot.exe`) and run the project.
 
 ## Verification and remote showcase recording
 
-- Headless Slice 01 verification: `E:\DevTools\Godot\4.7.2\godot_console.exe --headless --path . --script res://tools/verify_slice_01.gd`
-- Record MP4 showcase (and optionally publish to `gh-pages`): `powershell -ExecutionPolicy Bypass -File .\tools\publish_media.ps1 -SliceId slice-01 -PublishGhPages`
+- Headless Slice 02 verification: `E:\DevTools\Godot\4.7.2\godot_console.exe --headless --path . --script res://tools/verify_slice_02.gd`
+- Record MP4 showcase and publish to `gh-pages`: `powershell -ExecutionPolicy Bypass -File .\tools\publish_media.ps1 -SliceId slice-02 -PublishGhPages`
+- Sync review column to local `BLOG` repo and deploy: `powershell -ExecutionPolicy Bypass -File .\tools\sync_blog.ps1`
 
-## Prototype controls and loop
+## Current gameplay features (Slice 02)
 
-- Move with WASD or the arrow keys.
-- The basic projectile automatically targets the nearest enemy in range.
-- The automatic “夏岚” sword skill hits nearby enemies; its cooldown is shown in the HUD.
-- Orange charger enemies telegraph their dash direction before charging.
-- Collect dropped experience, then choose one of three upgrades.
-- Survive for three minutes to win; health reaching zero ends the run.
-- Press Escape to pause or resume.
-
-The top-down view, projectile attack, three-minute run, and primitive artwork are temporary prototype assumptions. They are collected in `docs/PROTOTYPE_DESIGN.md` so they can be changed after playtesting.
+- **Year 1–18 Chronicle Stage Selector**: Choose among open chronicle stages (*Year 1: Frozen Prelude*, *Year 2: Wind-Blown Sand*, *Year 18: Doomsday Countdown* preview), with pending lore years clearly marked.
+- **Novel Protagonist & Skills**: Play as **白痴** (carrying baby **小面包** and wielding the blood-eyed dark sword **暗灭**), using dark-crimson crescent waves, **第一剑·殇** (speed & pierce), **第二剑·虫鸣** (orbiting phantom rapiers), and **第三剑·夏岚** (cyclone AoE slash with radial knockback).
+- **Horizontal Card Level-Up UI**: Classic 3-card horizontal selection with bespoke vector `SkillIcon` artwork and `[1] [2] [3]` hotkeys.
+- **5 Enemy Archetypes & Hit-Feel**: Shadow Assassins, Feral Beast Chargers, Shielded Heavy Guards, Arcane Spellcasters (ranged orbs), and Elite Wardens, backed by knockback physics, floating damage numbers, hit sparks, and camera shake.
