@@ -5,8 +5,8 @@ A Windows-focused survivors-like game in Godot 4.7.2 based on Pangu Chaos's nove
 ## Project planning
 
 - Version 1.0 scope: `docs/V1.0_SCOPE.md`
-- Active gameplay slice (Slice 02): `docs/V1.0_SLICE_02.md`
-- Historical gameplay slice (Slice 01): `docs/V1.0_SLICE_01.md`
+- Active gameplay slice (Slice 03): `docs/V1.0_SLICE_03.md`
+- Historical slices: `docs/V1.0_SLICE_02.md`, `docs/V1.0_SLICE_01.md`
 - Current prototype assumptions: `docs/PROTOTYPE_DESIGN.md`
 - Project direction and background: `docs/PROJECT_BACKGROUND.md`
 

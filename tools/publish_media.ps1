@@ -1,7 +1,7 @@
 param(
-    [string]$SliceId = "slice-02",
-    [int]$Frames = 750,
-    [string]$VerifyScript = "res://tools/verify_slice_02.gd",
+    [string]$SliceId = "slice-03",
+    [int]$Frames = 840,
+    [string]$VerifyScript = "res://tools/verify_slice_03.gd",
     [switch]$PublishGhPages
 )
 
@@ -37,10 +37,10 @@ Write-Host "==> [3/4] Transcoding to mobile-friendly H.264 MP4..."
 if ($LASTEXITCODE -ne 0) { throw "ffmpeg MP4 transcode failed" }
 
 $FallbackShots = @(
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-chronicle.png"); Time = "00:00:02.1" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-storm.png");     Time = "00:00:04.2" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-cards.png");     Time = "00:00:10.3" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-mixed.png");     Time = "00:00:16.5" }
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-talents.png");   Time = "00:00:01.6" },
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-chronicle.png"); Time = "00:00:03.8" },
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-cards.png");     Time = "00:00:11.2" },
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-boss.png");      Time = "00:00:21.0" }
 )
 foreach ($item in $FallbackShots) {
     if (-not (Test-Path $item.Path)) {
