@@ -15,6 +15,11 @@ Double-click `open_godot_editor.cmd` or open this folder in Godot 4.7.2 and run 
 
 Godot runs in self-contained mode. Its editor data, settings, cache, and Windows x64 export templates are stored under `E:\DevTools\Godot\4.7.2\editor_data`.
 
+## Verification and remote showcase recording
+
+- Headless Slice 01 verification: `E:\DevTools\Godot\4.7.2\godot_console.exe --headless --path . --script res://tools/verify_slice_01.gd`
+- Record MP4 showcase (and optionally publish to `gh-pages`): `powershell -ExecutionPolicy Bypass -File .\tools\publish_media.ps1 -SliceId slice-01 -PublishGhPages`
+
 ## Prototype controls and loop
 
 - Move with WASD or the arrow keys.
