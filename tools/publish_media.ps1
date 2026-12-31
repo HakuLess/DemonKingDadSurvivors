@@ -80,7 +80,7 @@ if ($PublishGhPages) {
     git -C $StageDir commit -m "chore(media): publish $SliceId showcase assets" | Out-Null
     $pushed = $false
     for ($attempt = 1; $attempt -le 3; $attempt++) {
-        git -C $StageDir push -f origin gh-pages
+        git -C $StageDir -c http.version=HTTP/1.1 push -f origin gh-pages
         if ($LASTEXITCODE -eq 0) { $pushed = $true; break }
         Write-Host "Push attempt $attempt failed, retrying in 3s..."
         Start-Sleep -Seconds 3
