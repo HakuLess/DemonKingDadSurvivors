@@ -7,12 +7,16 @@ const SKILL_ICON_SCRIPT: Script = preload("res://scripts/skill_icon.gd")
 const STAGE_CATALOG_SCRIPT: Script = preload("res://scripts/stage_catalog.gd")
 const PROGRESSION_SCRIPT: Script = preload("res://scripts/progression_store.gd")
 const TERRAIN_PILLAR_SCRIPT: Script = preload("res://scripts/terrain_pillar.gd")
+const CHARACTER_CATALOG_SCRIPT: Script = preload("res://scripts/character_catalog.gd")
+const CHARACTER_PORTRAIT_SCRIPT: Script = preload("res://scripts/character_portrait.gd")
+const STORY_CATALOG_SCRIPT: Script = preload("res://scripts/story_catalog.gd")
 
-enum RunState { TITLE, PLAYING, PAUSED, UPGRADING, ENDED }
+enum RunState { TITLE, PLAYING, PAUSED, UPGRADING, ENDED, DIALOGUE }
 
 const ORB_MAGNET_RADIUS: float = 102.0
 const ORB_COLLECT_RADIUS: float = 28.0
 const ORB_PULL_SPEED: float = 375.0
+const DIALOGUE_CHARS_PER_SEC: float = 52.0
 
 const UPGRADE_POOL: Array[Dictionary] = [
 	{
@@ -117,11 +121,30 @@ var level: int = 1
 var defeated_count: int = 0
 var boss_spawned: bool = false
 var active_boss: Node2D = null
+var last_run_won: bool = false
+var last_run_earned_essence: int = 0
+var last_run_diff_cfg: Dictionary = {}
 var spawned_elite_indices: Dictionary = {}
 var current_upgrade_choices: Array[String] = []
 var terrain_zones: Array[Dictionary] = []
 
+# Story beat tracking (intro / mid / pre_boss)
+var run_story_active: bool = true
+var story_intro_shown: bool = false
+var story_mid_shown: bool = false
+var story_pre_boss_shown: bool = false
+var current_story_beat_id: String = ""
+var active_story_lines: Array = []
+var active_story_index: int = 0
+var story_left_char: String = "baichi"
+var story_right_char: String = "bread_baby"
+var story_left_expr: String = "calm"
+var story_right_expr: String = "calm"
+var story_char_progress: float = 0.0
+
 var camera_shake: float = 0.0
+var hurt_vignette_alpha: float = 0.0
+var low_hp_pulse_phase: float = 0.0
 var defeat_effects: Array[Dictionary] = []
 var spark_particles: Array[Dictionary] = []
 var floating_texts: Array[Dictionary] = []
@@ -138,10 +161,26 @@ var storm_label: Label
 var boss_bar_panel: PanelContainer
 var boss_name_label: Label
 var boss_hp_bar: ProgressBar
+var hurt_border_top: ColorRect
+var hurt_border_bottom: ColorRect
+var hurt_border_left: ColorRect
+var hurt_border_right: ColorRect
 
 var overlay: ColorRect
 var overlay_panel: PanelContainer
 var overlay_card: VBoxContainer
+
+# Visual-Novel Story Dialogue UI nodes
+var dialogue_root: Control
+var dialogue_chapter_label: Label
+var dialogue_progress_label: Label
+var dialogue_left_portrait: Control
+var dialogue_right_portrait: Control
+var dialogue_box_panel: PanelContainer
+var dialogue_speaker_label: Label
+var dialogue_title_label: Label
+var dialogue_text_label: Label
+var dialogue_next_btn: Button
 
 
 func _ready() -> void:
@@ -156,6 +195,7 @@ func _ready() -> void:
 	add_child(player)
 	player_camera = player.get_node_or_null("Camera2D") as Camera2D
 	player.health_changed.connect(_on_health_changed)
+	player.damage_taken.connect(_on_player_damage_taken)
 	player.storm_triggered.connect(_on_storm_triggered)
 	player.leaf_intercepted_orb.connect(_on_leaf_intercepted_orb)
 	_update_hud()
@@ -163,25 +203,59 @@ func _ready() -> void:
 	queue_redraw()
 
 
+func _get_difficulty_cfg() -> Dictionary:
+	if progression != null and progression.has_method("get_difficulty_config"):
+		var cfg: Dictionary = progression.call("get_difficulty_config")
+		return cfg
+	return {
+		"id": "normal",
+		"name": "标准历练",
+		"short": "普通",
+		"enemy_hp_mult": 1.0,
+		"enemy_damage_mult": 1.0,
+		"enemy_speed_mult": 1.0,
+		"spawn_rate_mult": 1.0,
+		"essence_mult": 1.0,
+	}
+
+
 func _process(delta: float) -> void:
 	_update_visual_effects(delta)
+	if state == RunState.DIALOGUE:
+		_update_dialogue_typewriter(delta)
+		return
 	if state != RunState.PLAYING:
 		return
+
 	elapsed += delta
 	_process_terrain_zones(delta)
 	_check_scheduled_elites()
 
+	# Mid-stage Story Dialogue Trigger (at 50% stage duration)
+	if run_story_active and not story_mid_shown and not boss_spawned and elapsed >= stage_duration * 0.5:
+		story_mid_shown = true
+		if _start_story_beat("mid"):
+			_update_hud()
+			return
+
+	# Stage Boss Arrival + Pre-Boss Story Dialogue Trigger
 	if not boss_spawned and elapsed >= stage_duration:
 		_spawn_stage_boss()
+		if run_story_active and not story_pre_boss_shown:
+			story_pre_boss_shown = true
+			if _start_story_beat("pre_boss"):
+				_update_hud()
+				return
 
 	spawn_timer -= delta
 	if spawn_timer <= 0.0:
 		_spawn_enemy()
 		var pressure := clampf(elapsed / maxf(stage_duration, 60.0), 0.0, 1.0)
-		var rate_scale := float(current_stage.get("spawn_rate_scale", 1.0))
+		var diff_cfg := _get_difficulty_cfg()
+		var rate_scale := float(current_stage.get("spawn_rate_scale", 1.0)) * float(diff_cfg.get("spawn_rate_mult", 1.0))
 		if boss_spawned:
-			rate_scale *= 0.45 # Keep focus on the Stage Boss
-		spawn_timer = maxf(0.32, (1.72 - pressure * 1.06) / maxf(rate_scale, 0.2))
+			rate_scale *= 0.45
+		spawn_timer = maxf(0.26, (1.72 - pressure * 1.06) / maxf(rate_scale, 0.2))
 
 	_collect_experience(delta)
 	_update_hud()
@@ -191,6 +265,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	var key_event := event as InputEventKey
+	if state == RunState.DIALOGUE:
+		if key_event.keycode == KEY_SPACE or key_event.keycode == KEY_ENTER:
+			_advance_story_line()
+			get_viewport().set_input_as_handled()
+		elif key_event.keycode == KEY_TAB or key_event.keycode == KEY_ESCAPE:
+			_skip_story_beat()
+			get_viewport().set_input_as_handled()
+		return
+
 	if key_event.keycode == KEY_ESCAPE:
 		if state == RunState.PLAYING:
 			_pause_run()
@@ -216,7 +299,6 @@ func _draw() -> void:
 	for y in range(-640, 641, 80):
 		draw_line(Vector2(-1000, y), Vector2(1000, y), grid_col, 1.0)
 
-	# Draw Stage Terrain Tactical Ground Zones
 	for tz in terrain_zones:
 		var zpos: Vector2 = tz["pos"]
 		var zr := float(tz["radius"])
@@ -282,16 +364,45 @@ func _build_ui() -> void:
 	root.process_mode = Node.PROCESS_MODE_ALWAYS
 	hud_layer.add_child(root)
 
+	# Screen-edge Hurt / Low-HP Crimson Danger Frame
+	hurt_border_top = ColorRect.new()
+	hurt_border_top.position = Vector2(0, 0)
+	hurt_border_top.size = Vector2(1280, 18)
+	hurt_border_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hurt_border_top.color = Color(0.95, 0.14, 0.28, 0.0)
+	root.add_child(hurt_border_top)
+
+	hurt_border_bottom = ColorRect.new()
+	hurt_border_bottom.position = Vector2(0, 702)
+	hurt_border_bottom.size = Vector2(1280, 18)
+	hurt_border_bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hurt_border_bottom.color = Color(0.95, 0.14, 0.28, 0.0)
+	root.add_child(hurt_border_bottom)
+
+	hurt_border_left = ColorRect.new()
+	hurt_border_left.position = Vector2(0, 18)
+	hurt_border_left.size = Vector2(18, 684)
+	hurt_border_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hurt_border_left.color = Color(0.95, 0.14, 0.28, 0.0)
+	root.add_child(hurt_border_left)
+
+	hurt_border_right = ColorRect.new()
+	hurt_border_right.position = Vector2(1262, 18)
+	hurt_border_right.size = Vector2(18, 684)
+	hurt_border_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hurt_border_right.color = Color(0.95, 0.14, 0.28, 0.0)
+	root.add_child(hurt_border_right)
+
 	var top_bar := PanelContainer.new()
 	top_bar.position = Vector2(16, 14)
-	top_bar.custom_minimum_size = Vector2(790, 44)
+	top_bar.custom_minimum_size = Vector2(800, 44)
 	top_bar.add_theme_stylebox_override("panel", _make_panel_style(Color(0.07, 0.09, 0.14, 0.90), Color(0.36, 0.46, 0.62, 0.85), 14))
 	root.add_child(top_bar)
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 16)
+	row.add_theme_constant_override("separation", 15)
 	top_bar.add_child(row)
-	stage_label = _make_label("第1年·冰封序曲", 15)
+	stage_label = _make_label("第1年·冰封序曲 [普通]", 15)
 	time_label = _make_label("时间 02:30", 15)
 	health_label = _make_label("生命 10/10", 15)
 	level_label = _make_label("等级 1", 15)
@@ -306,7 +417,7 @@ func _build_ui() -> void:
 
 	# Stage Boss Top-Center Health Bar
 	boss_bar_panel = PanelContainer.new()
-	boss_bar_panel.position = Vector2(360, 68)
+	boss_bar_panel.position = Vector2(360, 66)
 	boss_bar_panel.custom_minimum_size = Vector2(560, 54)
 	boss_bar_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.11, 0.06, 0.12, 0.94), Color("ff5c7c"), 12))
 	boss_bar_panel.visible = false
@@ -333,8 +444,11 @@ func _build_ui() -> void:
 	boss_hp_bar.add_theme_stylebox_override("fill", bar_fill)
 	boss_col.add_child(boss_hp_bar)
 
+	# Visual-Novel Story Dialogue Cutscene Layer
+	_build_dialogue_ui(root)
+
 	overlay = ColorRect.new()
-	overlay.color = Color(0.03, 0.04, 0.08, 0.82)
+	overlay.color = Color(0.03, 0.04, 0.08, 0.84)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(overlay)
@@ -345,12 +459,231 @@ func _build_ui() -> void:
 
 	overlay_panel = PanelContainer.new()
 	overlay_panel.custom_minimum_size = Vector2(880, 0)
-	overlay_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.16, 0.97), Color(0.42, 0.54, 0.74, 0.9), 20))
+	overlay_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.16, 0.97), Color(0.42, 0.54, 0.74, 0.9), 18))
 	center.add_child(overlay_panel)
 
 	overlay_card = VBoxContainer.new()
-	overlay_card.add_theme_constant_override("separation", 12)
+	overlay_card.add_theme_constant_override("separation", 10)
 	overlay_panel.add_child(overlay_card)
+
+
+func _build_dialogue_ui(root: Control) -> void:
+	dialogue_root = Control.new()
+	dialogue_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dialogue_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	dialogue_root.visible = false
+	dialogue_root.gui_input.connect(_on_dialogue_backdrop_input)
+	root.add_child(dialogue_root)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.02, 0.03, 0.08, 0.48)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dialogue_root.add_child(dim)
+
+	# Cinematic top letterbox bar
+	var top_letterbox := PanelContainer.new()
+	top_letterbox.position = Vector2(0, 0)
+	top_letterbox.size = Vector2(1280, 48)
+	var lb_style := StyleBoxFlat.new()
+	lb_style.bg_color = Color(0.04, 0.05, 0.10, 0.94)
+	lb_style.border_color = Color(0.32, 0.46, 0.68, 0.65)
+	lb_style.border_width_bottom = 2
+	lb_style.content_margin_left = 24.0
+	lb_style.content_margin_right = 24.0
+	lb_style.content_margin_top = 8.0
+	lb_style.content_margin_bottom = 8.0
+	top_letterbox.add_theme_stylebox_override("panel", lb_style)
+	dialogue_root.add_child(top_letterbox)
+
+	var top_hbox := HBoxContainer.new()
+	top_hbox.add_theme_constant_override("separation", 16)
+	top_letterbox.add_child(top_hbox)
+
+	dialogue_chapter_label = _make_label("📖 第 1 年 · 开场", 17)
+	dialogue_chapter_label.modulate = Color("bfe6ff")
+	dialogue_chapter_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_hbox.add_child(dialogue_chapter_label)
+
+	# Left & Right Bust Portraits standing above the dialogue box
+	dialogue_left_portrait = CHARACTER_PORTRAIT_SCRIPT.new() as Control
+	dialogue_left_portrait.position = Vector2(64, 232)
+	dialogue_left_portrait.size = Vector2(198, 228)
+	dialogue_left_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dialogue_root.add_child(dialogue_left_portrait)
+
+	dialogue_right_portrait = CHARACTER_PORTRAIT_SCRIPT.new() as Control
+	dialogue_right_portrait.position = Vector2(1018, 232)
+	dialogue_right_portrait.size = Vector2(198, 228)
+	dialogue_right_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dialogue_root.add_child(dialogue_right_portrait)
+
+	# Bottom Visual-Novel Dialogue Box
+	dialogue_box_panel = PanelContainer.new()
+	dialogue_box_panel.position = Vector2(54, 470)
+	dialogue_box_panel.size = Vector2(1172, 220)
+	dialogue_box_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.07, 0.13, 0.96), Color("7cc8ff"), 20))
+	dialogue_root.add_child(dialogue_box_panel)
+
+	var box_col := VBoxContainer.new()
+	box_col.add_theme_constant_override("separation", 10)
+	dialogue_box_panel.add_child(box_col)
+
+	var speaker_row := HBoxContainer.new()
+	speaker_row.add_theme_constant_override("separation", 12)
+	box_col.add_child(speaker_row)
+
+	dialogue_speaker_label = _make_label("白痴", 22)
+	dialogue_speaker_label.modulate = Color("8ce8ff")
+	speaker_row.add_child(dialogue_speaker_label)
+
+	dialogue_title_label = _make_label("【无名奶爸 · 暗灭宿主】", 15)
+	dialogue_title_label.modulate = Color("9ab4d4")
+	dialogue_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	speaker_row.add_child(dialogue_title_label)
+
+	dialogue_progress_label = _make_label("对话 1 / 3", 14)
+	dialogue_progress_label.modulate = Color("9ab0cc")
+	speaker_row.add_child(dialogue_progress_label)
+
+	var skip_box_btn := Button.new()
+	skip_box_btn.text = "⏭ 跳过剧情 [Tab]"
+	skip_box_btn.custom_minimum_size = Vector2(146, 30)
+	skip_box_btn.pressed.connect(_skip_story_beat)
+	speaker_row.add_child(skip_box_btn)
+
+	dialogue_text_label = _make_label("", 19)
+	dialogue_text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dialogue_text_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	dialogue_text_label.modulate = Color("f2f6ff")
+	box_col.add_child(dialogue_text_label)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_END
+	btn_row.add_theme_constant_override("separation", 12)
+	box_col.add_child(btn_row)
+
+	var hint_lbl := _make_label("原著脉络改编过场｜点击画面或按 Space 继续", 13)
+	hint_lbl.modulate = Color("7e94b4")
+	hint_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_row.add_child(hint_lbl)
+
+	dialogue_next_btn = Button.new()
+	dialogue_next_btn.text = "▶ 下一句 [Space]"
+	dialogue_next_btn.custom_minimum_size = Vector2(166, 36)
+	dialogue_next_btn.pressed.connect(_advance_story_line)
+	btn_row.add_child(dialogue_next_btn)
+
+
+func _on_dialogue_backdrop_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			_advance_story_line()
+
+
+func _start_story_beat(beat_id: String) -> bool:
+	var beat: Dictionary = STORY_CATALOG_SCRIPT.get_story_beat(selected_year, beat_id)
+	if beat.is_empty():
+		return false
+	var lines: Array = beat.get("lines", [])
+	if lines.is_empty():
+		return false
+
+	current_story_beat_id = beat_id
+	active_story_lines = lines
+	active_story_index = 0
+	story_left_char = String(beat.get("left_default", "baichi"))
+	story_right_char = String(beat.get("right_default", "bread_baby"))
+	story_left_expr = "calm"
+	story_right_expr = "calm"
+
+	state = RunState.DIALOGUE
+	player.controls_enabled = false
+	get_tree().paused = true
+	overlay.visible = false
+	dialogue_root.visible = true
+	dialogue_chapter_label.text = "📖 %s" % String(beat.get("chapter_tag", "剧情演出"))
+	_present_current_story_line()
+	return true
+
+
+func _present_current_story_line() -> void:
+	if active_story_index < 0 or active_story_index >= active_story_lines.size():
+		_finish_story_beat()
+		return
+
+	var line: Dictionary = active_story_lines[active_story_index]
+	var side := String(line.get("side", "left"))
+	var char_id := String(line.get("char_id", "baichi"))
+	var expr := String(line.get("expr", "calm"))
+	var text := String(line.get("text", ""))
+
+	if side == "left":
+		story_left_char = char_id
+		story_left_expr = expr
+	else:
+		story_right_char = char_id
+		story_right_expr = expr
+
+	var has_nebula := player != null and player.nebula_eye_level > 0
+	dialogue_left_portrait.call("configure", story_left_char, story_left_expr, side == "left", Vector2(198, 228), false, has_nebula)
+	dialogue_right_portrait.call("configure", story_right_char, story_right_expr, side == "right", Vector2(198, 228), false, has_nebula)
+	dialogue_left_portrait.position.y = 222.0 if side == "left" else 238.0
+	dialogue_right_portrait.position.y = 222.0 if side == "right" else 238.0
+
+	var speaker_profile: Dictionary = CHARACTER_CATALOG_SCRIPT.get_character(char_id)
+	var accent: Color = speaker_profile.get("accent", Color("82d4ff"))
+	dialogue_speaker_label.text = String(speaker_profile.get("name", char_id))
+	dialogue_speaker_label.modulate = accent
+	dialogue_title_label.text = "【%s】" % String(speaker_profile.get("title", ""))
+	dialogue_box_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.07, 0.13, 0.96), accent, 20))
+
+	dialogue_text_label.text = text
+	story_char_progress = 0.0
+	dialogue_text_label.visible_characters = 1
+	dialogue_progress_label.text = "对话 %d / %d" % [active_story_index + 1, active_story_lines.size()]
+	var is_last := active_story_index >= active_story_lines.size() - 1
+	dialogue_next_btn.text = "⚔ 开始战斗 [Space]" if is_last else "▶ 下一句 [Space]"
+
+
+func _update_dialogue_typewriter(delta: float) -> void:
+	var total_chars := dialogue_text_label.get_total_character_count()
+	if dialogue_text_label.visible_characters >= 0 and dialogue_text_label.visible_characters < total_chars:
+		story_char_progress += delta * DIALOGUE_CHARS_PER_SEC
+		dialogue_text_label.visible_characters = mini(1 + int(story_char_progress), total_chars)
+		if dialogue_text_label.visible_characters >= total_chars:
+			dialogue_text_label.visible_characters = -1
+
+
+func _advance_story_line() -> void:
+	if state != RunState.DIALOGUE:
+		return
+	var total_chars := dialogue_text_label.get_total_character_count()
+	if dialogue_text_label.visible_characters >= 0 and dialogue_text_label.visible_characters < total_chars:
+		dialogue_text_label.visible_characters = -1
+		return
+	active_story_index += 1
+	if active_story_index >= active_story_lines.size():
+		_finish_story_beat()
+	else:
+		_present_current_story_line()
+
+
+func _skip_story_beat() -> void:
+	if state != RunState.DIALOGUE:
+		return
+	_finish_story_beat()
+
+
+func _finish_story_beat() -> void:
+	dialogue_root.visible = false
+	active_story_lines.clear()
+	current_story_beat_id = ""
+	_get_tree_unpause()
+	state = RunState.PLAYING
+	player.controls_enabled = true
+	_update_hud()
 
 
 func _make_panel_style(bg: Color, border: Color, pad: int) -> StyleBoxFlat:
@@ -374,6 +707,7 @@ func _make_label(text: String, font_size: int = 17) -> Label:
 
 
 func _clear_overlay() -> void:
+	dialogue_root.visible = false
 	overlay.visible = true
 	for child in overlay_card.get_children():
 		child.free()
@@ -382,39 +716,91 @@ func _clear_overlay() -> void:
 func _show_start_screen() -> void:
 	state = RunState.TITLE
 	boss_bar_panel.visible = false
+	hurt_vignette_alpha = 0.0
+	_apply_hurt_frame_alpha(0.0)
 	current_stage = STAGE_CATALOG_SCRIPT.get_year_config(selected_year)
 	_clear_overlay()
-	overlay_panel.custom_minimum_size = Vector2(900, 0)
+	overlay_panel.custom_minimum_size = Vector2(960, 0)
 
-	# Header bar with Meta-Progression Essence & Talent Screen switch
 	var top_row := HBoxContainer.new()
-	top_row.add_theme_constant_override("separation", 14)
+	top_row.add_theme_constant_override("separation", 10)
 	overlay_card.add_child(top_row)
 
-	var title := _make_label("魔王奶爸 · 十八年编年战役", 26)
+	var title := _make_label("魔王奶爸 · 十八年编年战役", 25)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.modulate = Color("eef6ff")
 	top_row.add_child(title)
 
 	var essence_val := int(progression.get("essence"))
-	var essence_lbl := _make_label("✦ 魔血记忆晶核：%d" % essence_val, 16)
+	var essence_lbl := _make_label("✦ 晶核：%d" % essence_val, 16)
 	essence_lbl.modulate = Color("ffd875")
 	top_row.add_child(essence_lbl)
 
+	var gallery_btn := Button.new()
+	gallery_btn.text = "📖 人物形象图鉴（10人）"
+	gallery_btn.custom_minimum_size = Vector2(188, 36)
+	gallery_btn.pressed.connect(_show_character_gallery)
+	top_row.add_child(gallery_btn)
+
 	var talent_btn := Button.new()
-	talent_btn.text = "⚔ 双途天赋殿堂（六剑 × 暗灭六狱）"
-	talent_btn.custom_minimum_size = Vector2(260, 38)
+	talent_btn.text = "⚔ 双途天赋殿堂"
+	talent_btn.custom_minimum_size = Vector2(168, 36)
 	talent_btn.pressed.connect(_show_talent_screen)
 	top_row.add_child(talent_btn)
 
-	var sub := _make_label("独立年份关卡 + 阶梯时长 + 特色地形掩体 + 关底首领决战｜局外双途天赋跨年永久保留", 14)
-	sub.modulate = Color("9ab4d4")
-	overlay_card.add_child(sub)
+	# Difficulty & Story Toggle Bar
+	var diff_box := PanelContainer.new()
+	var active_diff := _get_difficulty_cfg()
+	var diff_accent: Color = active_diff.get("accent", Color("82d4ff"))
+	diff_box.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.07, 0.12, 0.94), diff_accent, 10))
+	overlay_card.add_child(diff_box)
+
+	var diff_col := VBoxContainer.new()
+	diff_col.add_theme_constant_override("separation", 4)
+	diff_box.add_child(diff_col)
+
+	var diff_row := HBoxContainer.new()
+	diff_row.add_theme_constant_override("separation", 8)
+	diff_col.add_child(diff_row)
+
+	var diff_title := _make_label("挑战难度：", 14)
+	diff_title.modulate = Color("d8e6f8")
+	diff_row.add_child(diff_title)
+
+	var diff_defs: Array = PROGRESSION_SCRIPT.get_difficulty_defs()
+	var cur_diff_id := String(active_diff.get("id", "normal"))
+	for d_var in diff_defs:
+		var d: Dictionary = d_var
+		var did := String(d["id"])
+		var d_btn := Button.new()
+		d_btn.custom_minimum_size = Vector2(138, 32)
+		var mark := "● " if did == cur_diff_id else ""
+		d_btn.text = "%s%s (%s)" % [mark, d["name"], d["short"]]
+		if did == cur_diff_id:
+			d_btn.modulate = d["accent"]
+		d_btn.pressed.connect(Callable(self, "_on_select_difficulty_title").bind(did))
+		diff_row.add_child(d_btn)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	diff_row.add_child(spacer)
+
+	var story_on := bool(progression.get("story_auto_play"))
+	var story_btn := Button.new()
+	story_btn.custom_minimum_size = Vector2(154, 32)
+	story_btn.text = "剧情对话：开启 ✓" if story_on else "剧情对话：跳过"
+	story_btn.modulate = Color("9be7ff") if story_on else Color("98a4b8")
+	story_btn.pressed.connect(_on_toggle_story_auto_play)
+	diff_row.add_child(story_btn)
+
+	var diff_desc := _make_label("当前难度效果：%s" % String(active_diff.get("desc", "")), 12)
+	diff_desc.modulate = diff_accent
+	diff_col.add_child(diff_desc)
 
 	var grid := GridContainer.new()
 	grid.columns = 6
 	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 7)
+	grid.add_theme_constant_override("v_separation", 6)
 	overlay_card.add_child(grid)
 
 	var years_list: Array = STAGE_CATALOG_SCRIPT.get_years()
@@ -425,7 +811,7 @@ func _show_start_screen() -> void:
 		var cleared := bool(progression.call("is_year_cleared", y))
 		var dur_str := String(STAGE_CATALOG_SCRIPT.format_duration(float(cfg["duration"])))
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(136, 42)
+		btn.custom_minimum_size = Vector2(146, 38)
 		var badge := "✓" if cleared else ("★" if playable else "待定")
 		btn.text = "第%d年 %s (%s)" % [y, badge, dur_str]
 		if y == selected_year:
@@ -437,38 +823,117 @@ func _show_start_screen() -> void:
 
 	var accent: Color = current_stage.get("accent_color", Color("82d4ff"))
 	var detail_box := PanelContainer.new()
-	detail_box.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.07, 0.12, 0.95), accent, 14))
+	detail_box.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.07, 0.12, 0.95), accent, 12))
 	overlay_card.add_child(detail_box)
 
 	var detail_col := VBoxContainer.new()
-	detail_col.add_theme_constant_override("separation", 5)
+	detail_col.add_theme_constant_override("separation", 4)
 	detail_box.add_child(detail_col)
 
 	var boss_dict: Dictionary = current_stage.get("boss", {})
 	var boss_name := String(boss_dict.get("name", "待定"))
-	var stage_heading := _make_label("%s  [%s]  ｜  关底首领：%s" % [current_stage["title"], current_stage["status_tag"], boss_name], 18)
+	var stage_heading := _make_label("%s  [%s]  ｜  关底首领：%s" % [current_stage["title"], current_stage["status_tag"], boss_name], 17)
 	stage_heading.modulate = accent
 	detail_col.add_child(stage_heading)
 
-	var terrain_line := _make_label("特色地形：%s" % String(current_stage.get("terrain_label", "")), 14)
+	var terrain_line := _make_label("特色地形：%s  ｜  三段立绘剧情：开场 / 50%%中盘 / 首领战前" % String(current_stage.get("terrain_label", "")), 13)
 	terrain_line.modulate = Color("9be4ff")
 	detail_col.add_child(terrain_line)
 
-	var stage_desc := _make_label(String(current_stage["summary"]), 14)
+	var stage_desc := _make_label(String(current_stage["summary"]), 13)
 	stage_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	stage_desc.modulate = Color("d4e2f4")
 	detail_col.add_child(stage_desc)
 
 	var start_btn := Button.new()
-	start_btn.custom_minimum_size = Vector2(0, 44)
+	start_btn.custom_minimum_size = Vector2(0, 42)
 	if bool(current_stage["playable"]):
-		start_btn.text = "踏入战场｜挑战「%s」" % String(current_stage["title"])
-		start_btn.pressed.connect(Callable(self, "_start_run").bind(selected_year))
+		start_btn.text = "踏入战场｜以【%s】难度挑战「%s」" % [active_diff["name"], String(current_stage["title"])]
+		start_btn.pressed.connect(Callable(self, "_start_run").bind(selected_year, true))
 	else:
 		start_btn.text = "该年份原著事件与首领待细化（当前可游玩第 1 / 2 / 3 / 5 / 18 年）"
 		start_btn.disabled = true
 	overlay_card.add_child(start_btn)
 	queue_redraw()
+
+
+func _on_select_difficulty_title(diff_id: String) -> void:
+	progression.call("set_difficulty", diff_id)
+	_update_hud()
+	_show_start_screen()
+
+
+func _on_toggle_story_auto_play() -> void:
+	var cur := bool(progression.get("story_auto_play"))
+	progression.call("set_story_auto_play", not cur)
+	_show_start_screen()
+
+
+func _show_character_gallery() -> void:
+	state = RunState.TITLE
+	_clear_overlay()
+	overlay_panel.custom_minimum_size = Vector2(1060, 0)
+
+	var header := HBoxContainer.new()
+	overlay_card.add_child(header)
+	var title := _make_label("📖《魔王奶爸》小说登场人物形象档案（支持按角色单独调整）", 22)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.modulate = Color("f2f7ff")
+	header.add_child(title)
+
+	var back_btn := Button.new()
+	back_btn.text = "返回十八年编年选关"
+	back_btn.custom_minimum_size = Vector2(190, 36)
+	back_btn.pressed.connect(_show_start_screen)
+	header.add_child(back_btn)
+
+	var sub := _make_label("题材依据：盘古混沌小说《魔王奶爸》（不含同名日漫设定）。原著未详述五官服饰的角色已标记【待确认/可调】，可逐个指定修改。", 13)
+	sub.modulate = Color("9ab4d4")
+	overlay_card.add_child(sub)
+
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 10)
+	overlay_card.add_child(grid)
+
+	var profiles: Array = CHARACTER_CATALOG_SCRIPT.get_all_characters()
+	var has_nebula := int(progression.call("get_level", "hell_4_nebula")) > 0
+	for p_var in profiles:
+		var prof: Dictionary = p_var
+		var cid := String(prof["id"])
+		var accent: Color = prof["accent"]
+
+		var card := PanelContainer.new()
+		card.custom_minimum_size = Vector2(196, 250)
+		card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.07, 0.12, 0.96), accent, 9))
+		grid.add_child(card)
+
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 4)
+		card.add_child(col)
+
+		var port_center := CenterContainer.new()
+		col.add_child(port_center)
+		var portrait := CHARACTER_PORTRAIT_SCRIPT.new() as Control
+		portrait.call("configure", cid, "calm", true, Vector2(96, 110), false, has_nebula)
+		port_center.add_child(portrait)
+
+		var name_lbl := _make_label(String(prof["name"]), 15)
+		name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_lbl.modulate = accent
+		col.add_child(name_lbl)
+
+		var verify_str := String(prof["verify_tag"])
+		var v_lbl := _make_label(verify_str, 11)
+		v_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v_lbl.modulate = Color("7ae6a8") if verify_str.find("核心已核实") >= 0 else Color("ffd478")
+		col.add_child(v_lbl)
+
+		var lore_lbl := _make_label(String(prof["lore_note"]), 11)
+		lore_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lore_lbl.modulate = Color("c2d2e8")
+		col.add_child(lore_lbl)
 
 
 func _show_talent_screen() -> void:
@@ -590,7 +1055,7 @@ func _select_year(year_num: int) -> void:
 	_show_start_screen()
 
 
-func _start_run(year_num: int = -1) -> void:
+func _start_run(year_num: int = -1, with_story: Variant = null) -> void:
 	if year_num >= 1:
 		selected_year = year_num
 	var candidate_stage: Dictionary = STAGE_CATALOG_SCRIPT.get_year_config(selected_year)
@@ -599,6 +1064,16 @@ func _start_run(year_num: int = -1) -> void:
 		candidate_stage = STAGE_CATALOG_SCRIPT.get_year_config(1)
 	current_stage = candidate_stage
 	stage_duration = float(current_stage.get("duration", 150.0))
+
+	if typeof(with_story) == TYPE_BOOL:
+		run_story_active = bool(with_story) and bool(progression.get("story_auto_play"))
+	else:
+		run_story_active = (DisplayServer.get_name() != "headless") and bool(progression.get("story_auto_play"))
+
+	story_intro_shown = false
+	story_mid_shown = false
+	story_pre_boss_shown = false
+	dialogue_root.visible = false
 
 	_get_tree_unpause()
 	_clear_run_objects()
@@ -613,6 +1088,8 @@ func _start_run(year_num: int = -1) -> void:
 	active_boss = null
 	boss_bar_panel.visible = false
 	camera_shake = 0.0
+	hurt_vignette_alpha = 0.0
+	_apply_hurt_frame_alpha(0.0)
 	spawned_elite_indices.clear()
 	current_upgrade_choices.clear()
 
@@ -623,6 +1100,11 @@ func _start_run(year_num: int = -1) -> void:
 	overlay.visible = false
 	_update_hud()
 	queue_redraw()
+
+	# Start-of-Year Intro Story Dialogue Trigger
+	if run_story_active and not story_intro_shown:
+		story_intro_shown = true
+		_start_story_beat("intro")
 
 
 func _build_stage_terrain() -> void:
@@ -669,6 +1151,9 @@ func _process_terrain_zones(delta: float) -> void:
 		if is_instance_valid(candidate):
 			candidate.set("terrain_speed_factor", 1.0)
 
+	var diff_cfg := _get_difficulty_cfg()
+	var rift_dmg := maxi(int(round(1.0 * float(diff_cfg.get("enemy_damage_mult", 1.0)))), 1)
+
 	for i in range(terrain_zones.size()):
 		var tz: Dictionary = terrain_zones[i]
 		var zpos: Vector2 = tz["pos"]
@@ -704,7 +1189,7 @@ func _process_terrain_zones(delta: float) -> void:
 					"color": Color("df58ff"),
 				})
 				if player_inside:
-					player.take_damage(1)
+					player.take_damage(rift_dmg)
 				for candidate in get_tree().get_nodes_in_group("enemies"):
 					var e := candidate as Node2D
 					if e != null and e.global_position.distance_squared_to(zpos) <= zr_sq:
@@ -716,19 +1201,28 @@ func _process_terrain_zones(delta: float) -> void:
 func _spawn_stage_boss() -> void:
 	boss_spawned = true
 	var boss_cfg: Dictionary = current_stage.get("boss", {})
+	var diff_cfg := _get_difficulty_cfg()
 	var boss := ENEMY_SCENE.instantiate() as PrototypeEnemy
 	add_child(boss)
-	var angle := randf_range(0.0, TAU)
-	var pos := player.global_position + Vector2.from_angle(angle) * 410.0
-	boss.global_position = Vector2(clampf(pos.x, -820.0, 820.0), clampf(pos.y, -520.0, 520.0))
-	boss.configure_as_boss(player, boss_cfg)
+	var angle := 0.22
+	var pos := player.global_position + Vector2.from_angle(angle) * 290.0
+	boss.global_position = Vector2(clampf(pos.x, -780.0, 780.0), clampf(pos.y, -480.0, 480.0))
+	boss.configure_as_boss(
+		player,
+		boss_cfg,
+		float(diff_cfg.get("enemy_hp_mult", 1.0)),
+		float(diff_cfg.get("enemy_damage_mult", 1.0)),
+		float(diff_cfg.get("enemy_speed_mult", 1.0))
+	)
 	boss.damaged.connect(_on_enemy_damaged)
 	boss.curse_exploded.connect(_on_curse_exploded)
 	boss.boss_health_changed.connect(_on_boss_health_changed)
+	boss.boss_enraged.connect(_on_boss_enraged)
 	boss.defeated.connect(_on_stage_boss_defeated)
 	active_boss = boss
 
 	boss_bar_panel.visible = true
+	boss_bar_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.11, 0.06, 0.12, 0.94), Color("ff5c7c"), 12))
 	_on_boss_health_changed(boss.health, boss.max_health, boss.boss_title)
 	add_camera_shake(8.5)
 	floating_texts.append({
@@ -742,8 +1236,31 @@ func _spawn_stage_boss() -> void:
 	})
 
 
+func _on_boss_enraged(boss_name: String) -> void:
+	add_camera_shake(9.5)
+	boss_bar_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.18, 0.05, 0.10, 0.96), Color("ff2e58"), 12))
+	if is_instance_valid(active_boss):
+		defeat_effects.append({
+			"pos": active_boss.global_position,
+			"timer": 0.45,
+			"duration": 0.45,
+			"max_radius": 96.0,
+			"color": Color("ff3b66"),
+		})
+	floating_texts.append({
+		"pos": player.global_position + Vector2(0, -64),
+		"vel": Vector2(0, -22),
+		"text": "⚡ %s 魔威暴走·二阶段！" % boss_name,
+		"color": Color("ff6e8e"),
+		"size": 22,
+		"timer": 1.9,
+		"duration": 1.9,
+	})
+
+
 func _on_boss_health_changed(current: int, maximum: int, boss_name: String) -> void:
-	boss_name_label.text = "⚔ %s  (%d / %d)" % [boss_name, maxi(current, 0), maximum]
+	var rage_tag := " [狂暴]" if (is_instance_valid(active_boss) and bool(active_boss.get("boss_phase_two"))) else ""
+	boss_name_label.text = "⚔ %s%s  (%d / %d)" % [boss_name, rage_tag, maxi(current, 0), maximum]
 	boss_hp_bar.max_value = float(maxi(maximum, 1))
 	boss_hp_bar.value = float(maxi(current, 0))
 
@@ -767,13 +1284,13 @@ func _on_stage_boss_defeated(world_position: Vector2, value: int, _is_elite: boo
 func _pause_run() -> void:
 	state = RunState.PAUSED
 	get_tree().paused = true
-	overlay_panel.custom_minimum_size = Vector2(460, 0)
+	overlay_panel.custom_minimum_size = Vector2(480, 0)
 	_show_simple_overlay(
 		"暂停｜%s" % String(current_stage.get("title", "第 1 年")),
 		"带着小面包稍作休整。",
 		[
 			{"label": "继续战斗", "action": _resume_run},
-			{"label": "重新开始本年", "action": Callable(self, "_start_run").bind(selected_year)},
+			{"label": "重新开始本年", "action": Callable(self, "_start_run").bind(selected_year, true)},
 			{"label": "返回编年 / 双途天赋", "action": _return_to_title},
 		]
 	)
@@ -783,6 +1300,7 @@ func _return_to_title() -> void:
 	_get_tree_unpause()
 	_clear_run_objects()
 	boss_bar_panel.visible = false
+	dialogue_root.visible = false
 	player.controls_enabled = false
 	player.reset_for_run()
 	_show_start_screen()
@@ -796,31 +1314,134 @@ func _resume_run() -> void:
 
 func _end_run(won: bool, _bonus_xp: int = 0) -> void:
 	state = RunState.ENDED
+	last_run_won = won
+	last_run_diff_cfg = _get_difficulty_cfg().duplicate()
 	player.controls_enabled = false
 	boss_bar_panel.visible = false
+	dialogue_root.visible = false
 	get_tree().paused = true
-	overlay_panel.custom_minimum_size = Vector2(540, 0)
 
 	var boss_dict: Dictionary = current_stage.get("boss", {})
 	var clear_bonus := int(boss_dict.get("clear_essence", 4))
-	var earned := int(progression.call("record_run_result", selected_year, won, defeated_count, elapsed, clear_bonus))
+	last_run_earned_essence = int(progression.call("record_run_result", selected_year, won, defeated_count, elapsed, clear_bonus))
+	_render_end_screen()
+
+
+func _render_end_screen() -> void:
+	_clear_overlay()
+	var won := last_run_won
+	var earned := last_run_earned_essence
 	var total_essence := int(progression.get("essence"))
-
-	var heading := "斩破首领，护住小面包！" if won else "暂退休整，魔血未熄"
+	var active_diff := _get_difficulty_cfg()
+	var fought_diff := last_run_diff_cfg if not last_run_diff_cfg.is_empty() else active_diff
 	var stage_name := String(current_stage.get("title", "第 1 年"))
-	var detail := "通关「%s」！击退 %d 名敌人。\n获得 ✦ 魔血记忆晶核 +%d（当前持有 %d），可在【双途天赋】永久强化六剑与暗灭六狱！" % [stage_name, defeated_count, earned, total_essence] if won else "在「%s」奋战击退 %d 名敌人。\n结算获得 ✦ 魔血记忆晶核 +%d（当前持有 %d），去点亮双途天赋后再战！" % [stage_name, defeated_count, earned, total_essence]
 
-	var buttons: Array[Dictionary] = [
-		{"label": "⚔ 前往双途天赋加点（持有 %d✦）" % total_essence, "action": _open_talents_from_end},
-		{"label": "再战「%s」" % stage_name, "action": Callable(self, "_start_run").bind(selected_year)},
-		{"label": "返回十八年编年选关", "action": _return_to_title},
+	var border_col := Color("ffd66b") if won else Color("eb4462")
+	var bg_col := Color(0.07, 0.10, 0.16, 0.98) if won else Color(0.12, 0.05, 0.08, 0.98)
+	overlay_panel.custom_minimum_size = Vector2(760, 0)
+	overlay_panel.add_theme_stylebox_override("panel", _make_panel_style(bg_col, border_col, 18))
+
+	var banner := _make_label(
+		"⚔ 斩破首领 · 护她杀出风雪！" if won else "🩸 重伤突围撤离 · 护住小面包暂避锋芒",
+		24
+	)
+	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	banner.modulate = Color("ffe694") if won else Color("ff7a92")
+	overlay_card.add_child(banner)
+
+	var body_row := HBoxContainer.new()
+	body_row.add_theme_constant_override("separation", 18)
+	overlay_card.add_child(body_row)
+
+	var portrait := CHARACTER_PORTRAIT_SCRIPT.new() as Control
+	var has_nebula := player != null and player.nebula_eye_level > 0
+	portrait.call("configure", "baichi", "soft" if won else "hurt", true, Vector2(156, 182), false, has_nebula)
+	body_row.add_child(portrait)
+
+	var info_col := VBoxContainer.new()
+	info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_col.add_theme_constant_override("separation", 8)
+	body_row.add_child(info_col)
+
+	var quote_text := "「……威胁清除了。抓紧披风，我们去下一年。」" if won else "「……咳，还不能倒在这里。小面包还在背上，先撤退点亮天赋或调整难度再战。」"
+	var quote_lbl := _make_label(quote_text, 15)
+	quote_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	quote_lbl.modulate = Color("dcecff") if won else Color("ffd0da")
+	info_col.add_child(quote_lbl)
+
+	var survived_str := String(STAGE_CATALOG_SCRIPT.format_duration(elapsed))
+	var target_str := String(STAGE_CATALOG_SCRIPT.format_duration(stage_duration))
+	var phase_note := "已击败关底首领" if won else ("首领战阶段落败" if boss_spawned else "突围途中生命耗尽")
+	var stats_text := "关卡：%s  ｜  本局难度：%s（晶核倍率 ×%.2f）\n战绩：%s  ｜  存活 %s / %s  ｜  击退敌军 %d 名\n结算奖励：✦ 魔血记忆晶核 +%d（当前共持有 %d✦）" % [
+		stage_name,
+		String(fought_diff["name"]),
+		float(fought_diff["essence_mult"]),
+		phase_note,
+		survived_str,
+		target_str,
+		defeated_count,
+		earned,
+		total_essence,
 	]
-	_show_simple_overlay(heading, detail, buttons)
+	var stats_lbl := _make_label(stats_text, 14)
+	stats_lbl.modulate = Color("c6d8f0")
+	info_col.add_child(stats_lbl)
+
+	# Allow adjusting difficulty directly on the Defeat / Result screen before retrying
+	var diff_switch_row := HBoxContainer.new()
+	diff_switch_row.add_theme_constant_override("separation", 6)
+	info_col.add_child(diff_switch_row)
+	var sw_lbl := _make_label("下局难度：", 13)
+	sw_lbl.modulate = Color("9ab4d4")
+	diff_switch_row.add_child(sw_lbl)
+
+	var cur_diff_id := String(active_diff.get("id", "normal"))
+	for d_var in PROGRESSION_SCRIPT.get_difficulty_defs():
+		var d: Dictionary = d_var
+		var did := String(d["id"])
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(96, 30)
+		b.text = ("● " if did == cur_diff_id else "") + String(d["name"])
+		if did == cur_diff_id:
+			b.modulate = d["accent"]
+		b.pressed.connect(Callable(self, "_on_select_difficulty_end").bind(did))
+		diff_switch_row.add_child(b)
+
+	var act_row := HBoxContainer.new()
+	act_row.add_theme_constant_override("separation", 10)
+	overlay_card.add_child(act_row)
+
+	var talent_btn := Button.new()
+	talent_btn.text = "⚔ 双途天赋强化（%d✦）" % total_essence
+	talent_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	talent_btn.custom_minimum_size = Vector2(0, 42)
+	talent_btn.pressed.connect(_open_talents_from_end)
+	act_row.add_child(talent_btn)
+
+	var retry_btn := Button.new()
+	retry_btn.text = "↻ 以【%s】再战本年" % String(active_diff["name"])
+	retry_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	retry_btn.custom_minimum_size = Vector2(0, 42)
+	retry_btn.pressed.connect(Callable(self, "_start_run").bind(selected_year, true))
+	act_row.add_child(retry_btn)
+
+	var title_btn := Button.new()
+	title_btn.text = "返回编年选关"
+	title_btn.custom_minimum_size = Vector2(160, 42)
+	title_btn.pressed.connect(_return_to_title)
+	act_row.add_child(title_btn)
+
+
+func _on_select_difficulty_end(diff_id: String) -> void:
+	progression.call("set_difficulty", diff_id)
+	_update_hud()
+	_render_end_screen()
 
 
 func _open_talents_from_end() -> void:
 	_get_tree_unpause()
 	_clear_run_objects()
+	overlay_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.16, 0.97), Color(0.42, 0.54, 0.74, 0.9), 18))
 	player.controls_enabled = false
 	player.reset_for_run()
 	_show_talent_screen()
@@ -831,6 +1452,7 @@ func _open_upgrade(forced_ids: Array[String] = []) -> void:
 	get_tree().paused = true
 	_clear_overlay()
 	overlay_panel.custom_minimum_size = Vector2(860, 0)
+	overlay_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.16, 0.97), Color(0.42, 0.54, 0.74, 0.9), 18))
 
 	var heading := _make_label("六剑 × 暗灭觉醒！选择一项强化（等级 %d）" % level, 24)
 	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -932,6 +1554,7 @@ func _choose_upgrade(upgrade_id: String) -> void:
 
 func _show_simple_overlay(heading: String, detail: String, actions: Array[Dictionary]) -> void:
 	_clear_overlay()
+	overlay_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.16, 0.97), Color(0.42, 0.54, 0.74, 0.9), 18))
 	var title := _make_label(heading, 25)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	overlay_card.add_child(title)
@@ -959,7 +1582,7 @@ func _check_scheduled_elites() -> void:
 
 
 func _spawn_enemy() -> void:
-	if get_tree().get_nodes_in_group("enemies").size() >= 42:
+	if get_tree().get_nodes_in_group("enemies").size() >= 44:
 		return
 	_spawn_specific_enemy(_pick_enemy_archetype())
 
@@ -989,9 +1612,11 @@ func _spawn_specific_enemy(enemy_type: int, custom_pos: Vector2 = Vector2.INF) -
 		var spawn_position := player.global_position + Vector2.from_angle(angle) * distance
 		enemy.global_position = Vector2(clampf(spawn_position.x, -905.0, 905.0), clampf(spawn_position.y, -605.0, 605.0))
 
+	var diff_cfg := _get_difficulty_cfg()
 	var pressure := clampf(elapsed / maxf(stage_duration, 60.0), 0.0, 1.0)
-	var hp_scale := float(current_stage.get("enemy_hp_scale", 1.0))
-	var spd_scale := float(current_stage.get("enemy_speed_scale", 1.0))
+	var hp_scale := float(current_stage.get("enemy_hp_scale", 1.0)) * float(diff_cfg.get("enemy_hp_mult", 1.0))
+	var spd_scale := float(current_stage.get("enemy_speed_scale", 1.0)) * float(diff_cfg.get("enemy_speed_mult", 1.0))
+	var dmg_scale := float(diff_cfg.get("enemy_damage_mult", 1.0))
 
 	var base_hp := 3
 	var base_spd := randf_range(76.0, 92.0)
@@ -1011,7 +1636,7 @@ func _spawn_specific_enemy(enemy_type: int, custom_pos: Vector2 = Vector2.INF) -
 			floating_texts.append({
 				"pos": enemy.global_position + Vector2(0, -34),
 				"vel": Vector2(0, -24),
-				"text": "⚠ 悬赏统领来袭！",
+				"text": "⚠ 十锁悬赏统领来袭！",
 				"color": Color("ffd46b"),
 				"size": 20,
 				"timer": 1.35,
@@ -1020,7 +1645,7 @@ func _spawn_specific_enemy(enemy_type: int, custom_pos: Vector2 = Vector2.INF) -
 
 	var final_hp := maxi(int(round(float(base_hp) * hp_scale * (1.0 + pressure * 0.35))), 1)
 	var final_spd := (base_spd + pressure * 16.0) * spd_scale
-	enemy.configure(player, final_spd, final_hp, enemy_type)
+	enemy.configure(player, final_spd, final_hp, enemy_type, dmg_scale)
 	enemy.damaged.connect(_on_enemy_damaged)
 	enemy.curse_exploded.connect(_on_curse_exploded)
 	enemy.defeated.connect(_on_enemy_defeated)
@@ -1120,6 +1745,49 @@ func _on_enemy_damaged(world_position: Vector2, amount: int, source_tag: String,
 	queue_redraw()
 
 
+func _on_player_damage_taken(amount: int, current: int, maximum: int) -> void:
+	hurt_vignette_alpha = 0.68
+	add_camera_shake(7.4)
+	floating_texts.append({
+		"pos": player.global_position + Vector2(0, -24),
+		"vel": Vector2(0, -54),
+		"text": "受伤 -%d" % amount,
+		"color": Color("ff4769"),
+		"size": 21,
+		"timer": 0.65,
+		"duration": 0.65,
+	})
+	for _i in range(8):
+		var a := randf_range(0.0, TAU)
+		spark_particles.append({
+			"pos": player.global_position,
+			"vel": Vector2.from_angle(a) * randf_range(110.0, 230.0),
+			"color": Color("ff2e55"),
+			"timer": 0.26,
+			"duration": 0.26,
+		})
+	if current > 0 and float(current) / float(maxi(maximum, 1)) <= 0.32:
+		floating_texts.append({
+			"pos": player.global_position + Vector2(0, -44),
+			"vel": Vector2(0, -26),
+			"text": "⚠ 濒危！注意规避！",
+			"color": Color("ff8da1"),
+			"size": 17,
+			"timer": 0.9,
+			"duration": 0.9,
+		})
+
+
+func _apply_hurt_frame_alpha(alpha_val: float) -> void:
+	if hurt_border_top == null:
+		return
+	var col := Color(0.92, 0.12, 0.26, clampf(alpha_val, 0.0, 0.78))
+	hurt_border_top.color = col
+	hurt_border_bottom.color = col
+	hurt_border_left.color = col
+	hurt_border_right.color = col
+
+
 func _on_storm_triggered(_origin: Vector2, _radius: float, hit_count: int) -> void:
 	add_camera_shake(minf(3.8 + float(hit_count) * 0.6, 7.5))
 
@@ -1159,6 +1827,15 @@ func _init_weather_particles() -> void:
 
 
 func _update_visual_effects(delta: float) -> void:
+	low_hp_pulse_phase += delta * 5.8
+	if hurt_vignette_alpha > 0.0:
+		hurt_vignette_alpha = move_toward(hurt_vignette_alpha, 0.0, 1.35 * delta)
+	var danger_pulse := 0.0
+	if state == RunState.PLAYING and is_instance_valid(player) and player.health > 0:
+		if float(player.health) / float(maxi(player.max_health, 1)) <= 0.32:
+			danger_pulse = 0.16 + 0.12 * (0.5 + 0.5 * sin(low_hp_pulse_phase))
+	_apply_hurt_frame_alpha(maxf(hurt_vignette_alpha, danger_pulse))
+
 	var weather_kind := String(current_stage.get("weather", "snow"))
 	for wp in weather_particles:
 		var p: Vector2 = wp["pos"]
@@ -1244,9 +1921,7 @@ func _collect_experience(delta: float) -> void:
 			orb.global_position = orb.global_position.move_toward(player.global_position, ORB_PULL_SPEED * delta)
 
 
-func _on_health_changed(current: int, maximum: int) -> void:
-	if current < maximum and state == RunState.PLAYING:
-		add_camera_shake(6.8)
+func _on_health_changed(_current: int, _maximum: int) -> void:
 	_update_hud()
 	if player.health <= 0 and state == RunState.PLAYING:
 		_end_run(false)
@@ -1255,7 +1930,8 @@ func _on_health_changed(current: int, maximum: int) -> void:
 func _update_hud() -> void:
 	if not is_instance_valid(player) or not is_instance_valid(time_label):
 		return
-	stage_label.text = String(current_stage.get("title", "第 1 年"))
+	var diff_cfg := _get_difficulty_cfg()
+	stage_label.text = "%s [%s]" % [String(current_stage.get("title", "第 1 年")), String(diff_cfg.get("short", "普通"))]
 	stage_label.modulate = current_stage.get("accent_color", Color("82d4ff"))
 	if boss_spawned:
 		time_label.text = "⚔ 首领决战"
@@ -1265,7 +1941,7 @@ func _update_hud() -> void:
 		time_label.text = "时间 %02d:%02d" % [int(remaining / 60), remaining % 60]
 		time_label.modulate = Color.WHITE
 	health_label.text = "生命 %d/%d" % [player.health, player.max_health]
-	health_label.modulate = Color("ff8e96") if player.health <= 3 else Color.WHITE
+	health_label.modulate = Color("ff6e7f") if float(player.health) / float(maxi(player.max_health, 1)) <= 0.32 else Color.WHITE
 	level_label.text = "等级 %d（%d/%d）" % [level, experience, experience_to_next]
 	score_label.text = "击退 %d" % defeated_count
 	if player.storm_skill_timer <= 0.0:
