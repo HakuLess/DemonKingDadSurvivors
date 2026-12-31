@@ -92,14 +92,15 @@ func _physics_process(delta: float) -> void:
 
 
 func _check_wide_sweep_hits() -> void:
-	var r_sq := sweep_radius * sweep_radius
 	for candidate in get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(candidate):
 			continue
 		var enemy := candidate as Node2D
 		if enemy == null:
 			continue
-		if global_position.distance_squared_to(enemy.global_position) <= r_sq:
+		var enemy_r := float(enemy.get("hit_radius")) if enemy.get("hit_radius") != null else 12.0
+		var eff_r := sweep_radius + enemy_r * 0.55
+		if global_position.distance_squared_to(enemy.global_position) <= eff_r * eff_r:
 			_apply_hit(enemy)
 			if pierce_left <= 0:
 				return

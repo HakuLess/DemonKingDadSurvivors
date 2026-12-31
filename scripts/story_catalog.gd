@@ -1,0 +1,189 @@
+extends RefCounted
+
+# 逐年三段式（开始 intro / 中间状态 mid / Boss战前 pre_boss）剧情对话脚本库
+# 说明：依据盘古混沌《魔王奶爸》小说各卷事件脉络浓缩为短节奏游戏过场对白，不冒充逐字原文。
+
+static func get_story_beat(year_num: int, beat_id: String) -> Dictionary:
+	var year_beats := _get_year_story(year_num)
+	if year_beats.has(beat_id):
+		return year_beats[beat_id]
+	return {}
+
+
+static func _get_year_story(year_num: int) -> Dictionary:
+	match year_num:
+		1:
+			return {
+				"intro": {
+					"chapter_tag": "第 1 年 · 开场｜冰封都市暴风雪",
+					"note": "原著第1年脉络改编：带着襁褓中的小面包突围冰封都市",
+					"left_default": "baichi",
+					"right_default": "bread_baby",
+					"lines": [
+						{"side": "left", "char_id": "baichi", "expr": "soft", "text": "……风雪越来越急了。抓紧衣领，别把脸露在寒风里。"},
+						{"side": "right", "char_id": "bread_baby", "expr": "scared", "text": "咿呀……（粉发小脑袋缩在温暖的襁褓里，轻轻贴紧他的后背）"},
+						{"side": "right", "char_id": "hallelujah", "expr": "tempting", "text": "桀桀桀……冰封都市的暗杀者已经把街口封死了！握紧我吧小子，让暗灭痛快饮血！"},
+						{"side": "left", "char_id": "baichi", "expr": "grim", "text": "闭嘴。我只借你的锋刃开路——谁敢碰她，就斩谁。"},
+					],
+				},
+				"mid": {
+					"chapter_tag": "第 1 年 · 中盘｜圣夜阴影与重围",
+					"note": "原著第1年脉络改编：学院长者叮嘱与第一狱魔剑低语",
+					"left_default": "baichi",
+					"right_default": "kanpa",
+					"lines": [
+						{"side": "right", "char_id": "kanpa", "expr": "calm", "text": "（临行前的叮嘱仍在耳畔）这座罪恶冰城容不下无辜的孩子，趁风雪掩护往北侧冰柱带突围吧。"},
+						{"side": "right", "char_id": "hallelujah", "expr": "tempting", "text": "看见远处的咒师和重盾铁卫了吗？光靠人类的剑技撑不了多久，解开第一狱锁链刺进臂弯吧！"},
+						{"side": "left", "char_id": "baichi", "expr": "grim", "text": "呼吸还没乱。利用寒冰晶柱挡下法球，继续向前。"},
+					],
+				},
+				"pre_boss": {
+					"chapter_tag": "第 1 年 · 决战前夕｜封锁线统领降临",
+					"note": "关底首领战前对峙：冰封追猎统领·霜骸",
+					"left_default": "baichi",
+					"right_default": "frost_warden",
+					"lines": [
+						{"side": "right", "char_id": "frost_warden", "expr": "menacing", "text": "背着婴儿还能连斩数队暗杀者……到此为止了，把魔剑和性命一起留在冰渊里！"},
+						{"side": "right", "char_id": "bread_baby", "expr": "scared", "text": "呜……！（被寒枪杀气惊动，小手紧紧攥住白痴的后领）"},
+						{"side": "left", "char_id": "baichi", "expr": "grim", "text": "吵醒她了。第一剑·殇——剑未尽，敌已死。"},
+					],
+				},
+			}
+		2:
+			return {
+				"intro": {
+					"chapter_tag": "第 2 年 · 开场｜风吹沙与黑龙洞窟",
+					"note": "原著第2年脉络改编：荒原流沙与黑龙洞窟探险",
+					"left_default": "baichi",
+					"right_default": "bread_baby",
+					"lines": [
+						{"side": "right", "char_id": "bread_baby", "expr": "smile", "text": "呀……沙沙！（好奇地望着漫天黄沙，绿宝石般的眼睛眨个不停）"},
+						{"side": "left", "char_id": "baichi", "expr": "soft", "text": "别张嘴，会吃进风沙。前面就是黑龙洞窟外围，地面有流沙漩涡。"},
+						{"side": "right", "char_id": "hallelujah", "expr": "tempting", "text": "好浓郁的凶兽血气！当心脚下流沙拖慢脚步，一旦被荒原魔狼扑中可不好受！"},
+					],
+				},
+				"mid": {
+					"chapter_tag": "第 2 年 · 中盘｜第二狱的精神蛊惑",
+					"note": "原著第2年脉络改编：第二狱贯肩强化精神专注",
+					"left_default": "baichi",
+					"right_default": "hallelujah",
+					"lines": [
+						{"side": "right", "char_id": "hallelujah", "expr": "tempting", "text": "风沙遮眼、四面受敌！让第二狱的锁链刺入肩膀吧，你的精神感知会瞬间笼罩整片战场！"},
+						{"side": "left", "char_id": "baichi", "expr": "grim", "text": "代价是离魔化更近一步……但在护住她走出洞窟之前，这点痛楚算不上什么。"},
+					],
+				},
+				"pre_boss": {
+					"chapter_tag": "第 2 年 · 决战前夕｜洞窟霸主苏醒",
+					"note": "关底首领战前对峙：黑龙窟凶兽·暗鳞",
+					"left_default": "baichi",
+					"right_default": "black_drake",
+					"lines": [
+						{"side": "right", "char_id": "black_drake", "expr": "menacing", "text": "吼——！！（展开覆满熔岩裂纹的黑龙双翼，灼热吐息将岩柱烧得通红）"},
+						{"side": "left", "char_id": "baichi", "expr": "grim", "text": "体型很宽，正面硬拼会被龙翼扫中。小面包，抓稳了，绕侧斩落它！"},
+					],
+				},
+			}
+		3:
+			return {
+				"intro": {
+					"chapter_tag": "第 3 年 · 开场｜寂静与哀嚎之岭",
+					"note": "原著第3年脉络改编：踏入神弃荒岭",
+					"left_default": "baichi",
+					"right_default": "bread_baby",
+					"lines": [
+						{"side": "left", "char_id": "baichi", "expr": "calm", "text": "这就是被神遗弃的寂静与哀嚎之岭……连风声都带着紫黑色的怨气。"},
+						{"side": "right", "char_id": "bread_baby", "expr": "scared", "text": "爸……怕……（把小脸埋在披风后背，声音细细软软）"},
+						{"side": "left", "char_id": "baichi", "expr": "soft", "text": "我在。闭上眼数数，等地上那些紫色裂隙停下，我们就翻过山脊。"},
+					],
+				},
+				"mid": {
+					"chapter_tag": "第 3 年 · 中盘｜第三狱·贯心抉择",
+					"note": "原著第3年脉络改编：第三狱魔血重塑心脏",
+					"left_default": "baichi",
+					"right_default": "hallelujah",
+					"lines": [
+						{"side": "right", "char_id": "hallelujah", "expr": "tempting", "text": "凡人的肉体在哀嚎裂隙里迟早油尽灯枯！刺穿心脏开启第三狱，用敌人的鲜血重塑生机吧！"},
+						{"side": "left", "char_id": "baichi", "expr": "hurt", "text": "……只要还能挥剑，哪怕心脏染上魔血，我也绝不倒在半途。"},
+					],
+				},
+				"pre_boss": {
+					"chapter_tag": "第 3 年 · 决战前夕｜神弃断碑苏醒",
+					"note": "关底首领战前对峙：神弃守卫·哀嚎魔像",
+					"left_default": "baichi",
+					"right_default": "wailing_colossus",
+					"lines": [
+						{"side": "right", "char_id": "wailing_colossus", "expr": "menacing", "text": "嗡——！（崩碎的神弃石碑拼合成如墙般宽厚的巨像，胸口紫色竖瞳迸发怨魂光环）"},
+						{"side": "left", "char_id": "baichi", "expr": "grim", "text": "石躯厚重挡路，就用缠丝与穿透剑芒一点点削碎核心！"},
+					],
+				},
+			}
+		5:
+			return {
+				"intro": {
+					"chapter_tag": "第 5 年 · 开场｜银卷雪山之巅",
+					"note": "原著第5年脉络改编：百国峰会与银卷雪山剑锋",
+					"left_default": "baichi",
+					"right_default": "bread_girl",
+					"lines": [
+						{"side": "right", "char_id": "bread_girl", "expr": "smile", "text": "山顶的雪好大呀……给，披风系紧一点，我今天不会乱跑给你添麻烦的！"},
+						{"side": "left", "char_id": "baichi", "expr": "soft", "text": "嗯，长高了不少。跟紧我的脚印，雪山剑冢里藏着各方精锐。"},
+					],
+				},
+				"mid": {
+					"chapter_tag": "第 5 年 · 中盘｜六剑与暗魔之争",
+					"note": "原著第5年脉络改编：六剑剑境与魔剑交织",
+					"left_default": "baichi",
+					"right_default": "hallelujah",
+					"lines": [
+						{"side": "right", "char_id": "hallelujah", "expr": "tempting", "text": "百国强者云集，人类的六剑再精妙也不过是凡铁招式，亮出星云右眼碾碎他们！"},
+						{"side": "left", "char_id": "baichi", "expr": "calm", "text": "殇、虫鸣、夏岚、恋、落叶……剑技与魔剑都是工具，能护住她的就是好剑。"},
+					],
+				},
+				"pre_boss": {
+					"chapter_tag": "第 5 年 · 决战前夕｜王者黄金剑降临",
+					"note": "关底首领战前对峙：黄金剑卫·王之武者",
+					"left_default": "baichi",
+					"right_default": "king_warrior",
+					"lines": [
+						{"side": "right", "char_id": "king_warrior", "expr": "menacing", "text": "堂堂剑者竟与邪异魔剑共生！接下这式王者黄金剑——让我看看无心之魔凭何护人！"},
+						{"side": "left", "char_id": "baichi", "expr": "grim", "text": "不需要王道认可。挡在前面的，一并斩开！"},
+					],
+				},
+			}
+		18:
+			return {
+				"intro": {
+					"chapter_tag": "第 18 年 · 开场｜末日倒数终局神坛",
+					"note": "原著第18年终卷脉络改编：十八载相伴与终局决战",
+					"left_default": "baichi",
+					"right_default": "bread_girl",
+					"lines": [
+						{"side": "right", "char_id": "bread_girl", "expr": "calm", "text": "十八年了……从冰封都市的风雪走到今天，不管我真正的身世是什么，我永远都是你的小面包。"},
+						{"side": "left", "char_id": "baichi", "expr": "soft", "text": "嗯。哪怕天地崩碎、创世宿命压顶，规则也不会变——站在我身后。"},
+						{"side": "right", "char_id": "hallelujah", "expr": "tempting", "text": "哈哈哈！六狱尽开、六剑登峰！今日要么彻底毁灭，要么连同神魔宿命一起斩断！"},
+					],
+				},
+				"mid": {
+					"chapter_tag": "第 18 年 · 中盘｜黑炎虚无与月之扉",
+					"note": "原著终卷脉络改编：灭世魔威化为守护之剑",
+					"left_default": "baichi",
+					"right_default": "hallelujah",
+					"lines": [
+						{"side": "right", "char_id": "hallelujah", "expr": "tempting", "text": "终焉裂隙正在吞噬神坛！感受到第六狱黑炎虚无的力量了吗？跨过去就是灭世魔帝！"},
+						{"side": "left", "char_id": "baichi", "expr": "nebula", "text": "不当魔帝，也不做救世主。月之扉已开——只做一个带女儿回家的父亲。"},
+					],
+				},
+				"pre_boss": {
+					"chapter_tag": "第 18 年 · 决战前夕｜斩断宿命的最后一剑",
+					"note": "关底首领战前对峙：宿命化身·终焉裁决者",
+					"left_default": "baichi",
+					"right_default": "doomsday_arbiter",
+					"lines": [
+						{"side": "right", "char_id": "doomsday_arbiter", "expr": "menacing", "text": "末日倒数归零。法杖器魂理应回归创世秩序——凡躯魔剑，妄图违逆终焉裁决？"},
+						{"side": "right", "char_id": "bread_girl", "expr": "calm", "text": "我哪儿也不去！爸，我们一起赢下来！"},
+						{"side": "left", "char_id": "baichi", "expr": "nebula", "text": "听见了？她的去留不由神定。暗灭·六剑合流——斩！"},
+					],
+				},
+			}
+		_:
+			return {}

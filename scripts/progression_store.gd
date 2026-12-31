@@ -3,6 +3,61 @@ class_name ProgressionStore
 
 const DEFAULT_SAVE_PATH: String = "user://demon_king_dad_save.json"
 
+const DIFFICULTY_DEFS: Array[Dictionary] = [
+	{
+		"id": "story",
+		"name": "轻松护崽",
+		"short": "简单",
+		"enemy_hp_mult": 0.75,
+		"enemy_damage_mult": 0.75,
+		"enemy_speed_mult": 0.94,
+		"spawn_rate_mult": 0.82,
+		"essence_mult": 0.85,
+		"invuln_duration": 0.90,
+		"accent": Color("7ae6a8"),
+		"desc": "敌方血量与伤害 ×0.75，攻势较缓、无敌帧更长，适合体验剧情与构筑",
+	},
+	{
+		"id": "normal",
+		"name": "标准历练",
+		"short": "普通",
+		"enemy_hp_mult": 1.00,
+		"enemy_damage_mult": 1.00,
+		"enemy_speed_mult": 1.00,
+		"spawn_rate_mult": 1.00,
+		"essence_mult": 1.00,
+		"invuln_duration": 0.68,
+		"accent": Color("82d4ff"),
+		"desc": "标准生存强度（生命/伤害 ×1.0），走位失误或被合围会真实战败",
+	},
+	{
+		"id": "hard",
+		"name": "残酷宿命",
+		"short": "困难",
+		"enemy_hp_mult": 1.35,
+		"enemy_damage_mult": 1.50,
+		"enemy_speed_mult": 1.08,
+		"spawn_rate_mult": 1.20,
+		"essence_mult": 1.35,
+		"invuln_duration": 0.62,
+		"accent": Color("ffb85c"),
+		"desc": "敌方生命 ×1.35、伤害 ×1.50、刷怪加快，结算晶核奖励 +35%",
+	},
+	{
+		"id": "nightmare",
+		"name": "魔帝绝境",
+		"short": "噩梦",
+		"enemy_hp_mult": 1.75,
+		"enemy_damage_mult": 2.00,
+		"enemy_speed_mult": 1.15,
+		"spawn_rate_mult": 1.38,
+		"essence_mult": 1.75,
+		"invuln_duration": 0.56,
+		"accent": Color("ff4d73"),
+		"desc": "敌方生命 ×1.75、伤害 ×2.00，高压绝境，建议点亮高阶天赋挑战（晶核 +75%）",
+	},
+]
+
 const TALENT_DEFS: Array[Dictionary] = [
 	# 左路：六剑剑心（人类武技基石）
 	{
@@ -122,6 +177,8 @@ var save_path: String = DEFAULT_SAVE_PATH
 var persistence_enabled: bool = true
 var essence: int = 4
 var total_spent: int = 0
+var difficulty_id: String = "normal"
+var story_auto_play: bool = true
 var cleared_years: Dictionary = {}
 var talents: Dictionary = {}
 
@@ -137,10 +194,37 @@ func _init(enable_disk: bool = true, custom_path: String = DEFAULT_SAVE_PATH) ->
 func _reset_defaults() -> void:
 	essence = 4
 	total_spent = 0
+	difficulty_id = "normal"
+	story_auto_play = true
 	cleared_years = {}
 	talents = {}
 	for def in TALENT_DEFS:
 		talents[String(def["id"])] = 0
+
+
+static func get_difficulty_defs() -> Array[Dictionary]:
+	return DIFFICULTY_DEFS
+
+
+func get_difficulty_config(target_id: String = "") -> Dictionary:
+	var lookup := difficulty_id if target_id.is_empty() else target_id
+	for def in DIFFICULTY_DEFS:
+		if String(def["id"]) == lookup:
+			return def
+	return DIFFICULTY_DEFS[1]
+
+
+func set_difficulty(new_id: String) -> void:
+	for def in DIFFICULTY_DEFS:
+		if String(def["id"]) == new_id:
+			difficulty_id = new_id
+			save_to_disk()
+			return
+
+
+func set_story_auto_play(enabled: bool) -> void:
+	story_auto_play = enabled
+	save_to_disk()
 
 
 static func get_talent_defs() -> Array[Dictionary]:
@@ -202,11 +286,14 @@ func is_year_cleared(year_num: int) -> bool:
 
 
 func record_run_result(year_num: int, boss_cleared: bool, kills: int, survived_sec: float, clear_bonus: int) -> int:
-	var earned := maxi(1, int(kills / 12) + int(survived_sec / 75.0))
+	var raw_earned := maxi(1, int(kills / 12) + int(survived_sec / 75.0))
 	if boss_cleared:
 		var first_clear := not is_year_cleared(year_num)
-		earned += clear_bonus + (2 if first_clear else 0)
+		raw_earned += clear_bonus + (2 if first_clear else 0)
 		cleared_years[str(year_num)] = true
+	var diff_cfg := get_difficulty_config()
+	var essence_mult := float(diff_cfg.get("essence_mult", 1.0))
+	var earned := maxi(1, int(round(float(raw_earned) * essence_mult)))
 	essence += earned
 	save_to_disk()
 	return earned
@@ -237,6 +324,7 @@ func build_player_modifiers() -> Dictionary:
 	elif h3 >= 3:
 		kill_heal_need = 7
 
+	var diff_cfg := get_difficulty_config()
 	return {
 		"bonus_hp": bread_lv * 3 + h1 * 2,
 		"regen_interval": 10.0 if bread_lv > 0 else 0.0,
@@ -251,6 +339,7 @@ func build_player_modifiers() -> Dictionary:
 		"nebula_eye_level": h4,
 		"minion_count": h5,
 		"void_blade_active": h6 > 0,
+		"invuln_duration": float(diff_cfg.get("invuln_duration", 0.68)),
 	}
 
 
@@ -263,6 +352,8 @@ func save_to_disk() -> void:
 	var data := {
 		"essence": essence,
 		"total_spent": total_spent,
+		"difficulty_id": difficulty_id,
+		"story_auto_play": story_auto_play,
 		"cleared_years": cleared_years,
 		"talents": talents,
 	}
@@ -279,6 +370,13 @@ func load_from_disk() -> void:
 	var dict: Dictionary = parsed
 	essence = maxi(int(dict.get("essence", 4)), 0)
 	total_spent = maxi(int(dict.get("total_spent", 0)), 0)
+	var saved_diff := String(dict.get("difficulty_id", "normal"))
+	difficulty_id = "normal"
+	for d in DIFFICULTY_DEFS:
+		if String(d["id"]) == saved_diff:
+			difficulty_id = saved_diff
+			break
+	story_auto_play = bool(dict.get("story_auto_play", true))
 	var cy: Variant = dict.get("cleared_years", {})
 	if typeof(cy) == TYPE_DICTIONARY:
 		cleared_years = cy

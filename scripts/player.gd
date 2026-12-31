@@ -2,6 +2,7 @@ extends CharacterBody2D
 class_name PrototypePlayer
 
 signal health_changed(current: int, maximum: int)
+signal damage_taken(amount: int, current: int, maximum: int)
 signal storm_triggered(world_position: Vector2, radius: float, hit_count: int)
 signal leaf_intercepted_orb(world_position: Vector2)
 
@@ -40,6 +41,9 @@ var terrain_speed_factor: float = 1.0
 
 var attack_timer: float = 0.0
 var invulnerability_timer: float = 0.0
+var base_invuln_duration: float = 0.68
+var hurt_flash_timer: float = 0.0
+var hp_trail_ratio: float = 1.0
 var regen_interval: float = 0.0
 var regen_timer: float = 0.0
 
@@ -108,6 +112,12 @@ func _physics_process(delta: float) -> void:
 
 	attack_timer = maxf(attack_timer - delta, 0.0)
 	invulnerability_timer = maxf(invulnerability_timer - delta, 0.0)
+	hurt_flash_timer = maxf(hurt_flash_timer - delta, 0.0)
+	var target_hp_ratio := clampf(float(health) / float(maxi(max_health, 1)), 0.0, 1.0)
+	if hp_trail_ratio > target_hp_ratio:
+		hp_trail_ratio = move_toward(hp_trail_ratio, target_hp_ratio, 0.75 * delta)
+	else:
+		hp_trail_ratio = target_hp_ratio
 	storm_skill_timer = maxf(storm_skill_timer - delta, 0.0)
 	storm_effect_timer = maxf(storm_effect_timer - delta, 0.0)
 	sword_swing_timer = maxf(sword_swing_timer - delta, 0.0)
@@ -172,6 +182,9 @@ func reset_for_run(meta_mods: Dictionary = {}) -> void:
 	terrain_speed_factor = 1.0
 	attack_timer = 0.0
 	invulnerability_timer = 0.0
+	base_invuln_duration = float(meta_mods.get("invuln_duration", 0.68))
+	hurt_flash_timer = 0.0
+	hp_trail_ratio = 1.0
 
 	storm_skill_range = STORM_BASE_RANGE
 	storm_skill_cooldown = STORM_BASE_COOLDOWN * cooldown_mult
@@ -252,11 +265,13 @@ func on_enemy_killed() -> void:
 func take_damage(amount: int) -> void:
 	if invulnerability_timer > 0.0 or health <= 0:
 		return
-	var final_dmg := amount
+	var final_dmg := maxi(amount, 1)
 	if minion_count > 0 and final_dmg > 1:
 		final_dmg -= 1 # Fifth Hell black armor mitigation
 	health = maxi(health - final_dmg, 0)
-	invulnerability_timer = 0.68
+	invulnerability_timer = base_invuln_duration
+	hurt_flash_timer = 0.28
+	damage_taken.emit(final_dmg, health, max_health)
 	health_changed.emit(health, max_health)
 	queue_redraw()
 
@@ -377,7 +392,6 @@ func _process_chongming(delta: float) -> void:
 	for key in expired:
 		chongming_hit_cooldowns.erase(key)
 
-	var hit_sq := CHONGMING_HIT_RADIUS * CHONGMING_HIT_RADIUS
 	var blades := _get_chongming_positions()
 	var dmg := _scaled_damage(chongming_damage)
 	for candidate in get_tree().get_nodes_in_group("enemies"):
@@ -389,6 +403,8 @@ func _process_chongming(delta: float) -> void:
 		var id := enemy.get_instance_id()
 		if chongming_hit_cooldowns.has(id):
 			continue
+		var extra_r := maxf(float(enemy.get("hit_radius")) - 11.0, 0.0) if enemy.get("hit_radius") != null else 0.0
+		var hit_sq := (CHONGMING_HIT_RADIUS + extra_r) * (CHONGMING_HIT_RADIUS + extra_r)
 		for blade_world in blades:
 			if blade_world.distance_squared_to(enemy.global_position) <= hit_sq:
 				var push_dir := global_position.direction_to(enemy.global_position)
@@ -410,13 +426,16 @@ func _try_summer_storm() -> void:
 	if storm_skill_timer > 0.0:
 		return
 	var hit_count := 0
-	var range_squared := storm_skill_range * storm_skill_range
 	var dmg := _scaled_damage(storm_skill_damage)
 	for candidate in get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(candidate):
 			continue
 		var enemy := candidate as Node2D
-		if enemy == null or global_position.distance_squared_to(enemy.global_position) > range_squared:
+		if enemy == null:
+			continue
+		var extra_r := maxf(float(enemy.get("hit_radius")) - 11.0, 0.0) if enemy.get("hit_radius") != null else 0.0
+		var eff_range := storm_skill_range + extra_r
+		if global_position.distance_squared_to(enemy.global_position) > eff_range * eff_range:
 			continue
 		var radial_dir := global_position.direction_to(enemy.global_position)
 		if radial_dir.length_squared() < 0.001:
@@ -434,13 +453,11 @@ func _try_summer_storm() -> void:
 func _process_lian_domain(delta: float) -> void:
 	if lian_level <= 0:
 		return
-	var r_sq := lian_radius * lian_radius
 	var slow_factor := clampf(0.62 - float(lian_level - 1) * 0.06, 0.42, 0.62)
 	lian_tick_timer -= delta
 	var deal_tick := lian_tick_timer <= 0.0
 	if deal_tick:
 		lian_tick_timer = 0.56 * cooldown_mult
-
 	var tick_dmg := _scaled_damage(1 + int(lian_level / 2))
 	for candidate in get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(candidate):
@@ -448,7 +465,9 @@ func _process_lian_domain(delta: float) -> void:
 		var enemy := candidate as Node2D
 		if enemy == null:
 			continue
-		if global_position.distance_squared_to(enemy.global_position) <= r_sq:
+		var extra_r := maxf(float(enemy.get("hit_radius")) - 11.0, 0.0) if enemy.get("hit_radius") != null else 0.0
+		var eff_r := lian_radius + extra_r
+		if global_position.distance_squared_to(enemy.global_position) <= eff_r * eff_r:
 			enemy.call("apply_entangle", 0.25, slow_factor)
 			if deal_tick:
 				enemy.call("take_damage", tick_dmg, Vector2.ZERO, "lian")
@@ -691,3 +710,22 @@ func _draw() -> void:
 	draw_line(blade_tip, guard_pos + sword_n * 4.0, Color("ff2e6e") if void_blade_active else Color("eb3652"), 1.8)
 	draw_line(guard_pos - sword_n * 6.0, guard_pos + sword_n * 6.0, Color("b99156"), 2.4)
 	draw_circle(guard_pos, 2.6, Color("ff2948"))
+
+	# 6. Under-foot World-Space Health Bar + Hurt Decay Chunk
+	if controls_enabled or health < max_health:
+		if hurt_flash_timer > 0.0:
+			var ring_a := clampf(hurt_flash_timer / 0.28, 0.0, 1.0)
+			draw_arc(Vector2.ZERO, 20.0 + (1.0 - ring_a) * 10.0, 0.0, TAU, 32, Color(1.0, 0.22, 0.36, ring_a * 0.78), 2.6, true)
+		var bar_w := 42.0
+		var bar_h := 5.2
+		var bar_pos := Vector2(-bar_w * 0.5, 21.0)
+		var hp_ratio := clampf(float(health) / float(maxi(max_health, 1)), 0.0, 1.0)
+		draw_rect(Rect2(bar_pos - Vector2(1, 1), Vector2(bar_w + 2, bar_h + 2)), Color(0.05, 0.06, 0.10, 0.92), true)
+		if hp_trail_ratio > hp_ratio:
+			draw_rect(Rect2(bar_pos, Vector2(bar_w * hp_trail_ratio, bar_h)), Color(1.0, 0.88, 0.88, 0.88), true)
+		var hp_col := Color("59e6a4")
+		if hp_ratio <= 0.32:
+			hp_col = Color("ff3b5c")
+		elif hp_ratio <= 0.62:
+			hp_col = Color("ffb84d")
+		draw_rect(Rect2(bar_pos, Vector2(bar_w * hp_ratio, bar_h)), hp_col, true)
