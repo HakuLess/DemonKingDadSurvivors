@@ -9,5 +9,11 @@ func _ready() -> void:
 
 
 func _draw() -> void:
-	draw_colored_polygon(PackedVector2Array([Vector2(0, -8), Vector2(7, 0), Vector2(0, 8), Vector2(-7, 0)]), Color("9de8bd"))
-	draw_circle(Vector2(-2, -2), 1.6, Color.WHITE)
+	var is_high := amount >= 3
+	var s := 1.35 if is_high else (1.12 if amount == 2 else 1.0)
+	var fill := Color("ffd46b") if is_high else (Color("7be0ff") if amount == 2 else Color("9de8bd"))
+	draw_colored_polygon(
+		PackedVector2Array([Vector2(0, -8 * s), Vector2(7 * s, 0), Vector2(0, 8 * s), Vector2(-7 * s, 0)]),
+		fill
+	)
+	draw_circle(Vector2(-2 * s, -2 * s), 1.7 * s, Color.WHITE)
