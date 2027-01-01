@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+  <defs>
+    <linearGradient id="ruinStone" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#6b5e82"/>
+      <stop offset="50%" stop-color="#3c3252"/>
+      <stop offset="100%" stop-color="#1e182b"/>
+    </linearGradient>
+    <linearGradient id="darkMonolith" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#332847"/>
+      <stop offset="60%" stop-color="#1c1529"/>
+      <stop offset="100%" stop-color="#0f0b17"/>
+    </linearGradient>
+    <linearGradient id="soulFlame" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f7d4ff"/>
+      <stop offset="45%" stop-color="#cf6bff"/>
+      <stop offset="100%" stop-color="#6e1fb8"/>
+    </linearGradient>
+    <linearGradient id="ancientBronze" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#c4b0d9"/>
+      <stop offset="55%" stop-color="#7c6896"/>
+      <stop offset="100%" stop-color="#403354"/>
+    </linearGradient>
+    <radialGradient id="coreHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#df7dff"/>
+      <stop offset="100%" stop-color="#58129c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Floating Shattered Rune Ring Behind Sentinel -->
+  <circle cx="300" cy="250" r="175" fill="none" stroke="#b968ff" stroke-width="5" stroke-dasharray="38 18" opacity="0.65"/>
+  <circle cx="300" cy="250" r="148" fill="none" stroke="#e5b8ff" stroke-width="2" opacity="0.45"/>
+
+  <!-- Tattered Spectral Void Mantle -->
+  <path d="M126,315 C78,465 54,630 42,800 L558,800 C546,630 522,465 474,315 Z"
+        fill="url(#darkMonolith)" stroke="#0d0914" stroke-width="4"/>
+
+  <!-- Towering Monolith Stele Shoulder Pauldrons (Carved God-Forsaken Tablets!) -->
+  <g stroke="#110c1c" stroke-width="4" stroke-linejoin="round">
+    <!-- Left Monolith Tablet Shoulder -->
+    <polygon points="56,226 178,198 224,415 68,438 42,320" fill="url(#ruinStone)"/>
+    <path d="M96,245 L146,236 M116,242 L124,385 M88,312 L158,304 M94,358 L154,350"
+          fill="none" stroke="url(#soulFlame)" stroke-width="4.5" stroke-linecap="round"/>
+    <!-- Right Monolith Tablet Shoulder -->
+    <polygon points="544,226 422,198 376,415 532,438 558,320" fill="url(#ruinStone)"/>
+    <path d="M504,245 L454,236 M484,242 L476,385 M512,312 L442,304 M506,358 L446,350"
+          fill="none" stroke="url(#soulFlame)" stroke-width="4.5" stroke-linecap="round"/>
+  </g>
+
+  <!-- Colossal Runic Stone-Plate Torso -->
+  <path d="M168,336 L432,336 L456,625 L418,800 L182,800 L144,625 Z"
+        fill="url(#ruinStone)" stroke="#0e0a17" stroke-width="4.2"/>
+  <path d="M196,356 L404,356 L386,586 L300,642 L214,586 Z"
+        fill="url(#darkMonolith)" stroke="url(#ancientBronze)" stroke-width="4"/>
+
+  <!-- Wailing Soul Vertical-Slit Crystal Core in Chest -->
+  <circle cx="300" cy="476" r="68" fill="url(#coreHalo)"/>
+  <polygon points="300,396 352,476 300,556 248,476" fill="#220e38" stroke="url(#ancientBronze)" stroke-width="4"/>
+  <ellipse cx="300" cy="476" rx="28" ry="44" fill="url(#soulFlame)"/>
+  <polygon points="300,440 308,476 300,512 292,476" fill="#170426"/>
+  <circle cx="308" cy="462" r="5" fill="#ffffff"/>
+
+  <!-- Inscribed Tablet Apron & Heavy Greave Tassets -->
+  <polygon points="246,612 354,612 368,800 232,800" fill="url(#ruinStone)" stroke="url(#ancientBronze)" stroke-width="3.5"/>
+  <path d="M300,636 L300,774 M272,672 L328,672 M276,722 L324,722"
+        stroke="url(#soulFlame)" stroke-width="4" stroke-linecap="round"/>
+
+  <!-- Humanoid Fallen Stone-King Helm & Shattered Mask (Wind Fantasy Ancient Guardian) -->
+  <g stroke="#100b1a" stroke-width="3.8" stroke-linejoin="round">
+    <!-- Hooded cowl / stone collar -->
+    <path d="M214,275 L386,275 L412,358 L300,388 L188,358 Z" fill="url(#ancientBronze)"/>
+    <!-- Sculpted Ancient King Faceplate -->
+    <path d="M236,158 L364,158 L358,256 L300,312 L242,256 Z" fill="url(#ruinStone)"/>
+    <!-- Shadowed Visor Hollow & Glowing Amethyst Eyes -->
+    <polygon points="248,204 352,204 344,236 256,236" fill="#10071c"/>
+    <polygon points="256,214 288,218 282,228 260,225" fill="#f0b8ff"/>
+    <polygon points="344,214 312,218 318,228 340,225" fill="#f0b8ff"/>
+    <!-- Crack of Soul Light Across Mask -->
+    <path d="M332,162 L316,204 L326,246 L306,292" fill="none" stroke="url(#soulFlame)" stroke-width="3.5"/>
+    <!-- Broken Crown Spires -->
+    <polygon points="236,162 246,94 276,144 300,72 324,144 354,108 364,162" fill="url(#ancientBronze)"/>
+    <polygon points="300,96 310,142 300,158 290,142" fill="url(#soulFlame)"/>
+  </g>
+
+  <!-- Folded Colossal Stone Gauntlets in Front -->
+  <g stroke="#110c1c" stroke-width="4" stroke-linejoin="round">
+    <polygon points="154,528 256,556 244,634 138,604" fill="url(#ancientBronze)"/>
+    <polygon points="446,528 344,556 356,634 462,604" fill="url(#ancientBronze)"/>
+  </g>
+</svg>

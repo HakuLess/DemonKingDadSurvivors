@@ -1,6 +1,6 @@
 extends RefCounted
 
-# 逐年三段式（开始 intro / 中间状态 mid / Boss战前 pre_boss）剧情对话脚本库
+# 逐年四段式（开场 intro / 中盘 mid / 首领战前 pre_boss / 斩首收官 victory）剧情脚本与实时战斗战吼库
 # 说明：依据盘古混沌《魔王奶爸》小说各卷事件脉络浓缩为短节奏游戏过场对白，不冒充逐字原文。
 
 static func get_story_beat(year_num: int, beat_id: String) -> Dictionary:
@@ -8,6 +8,50 @@ static func get_story_beat(year_num: int, beat_id: String) -> Dictionary:
 	if year_beats.has(beat_id):
 		return year_beats[beat_id]
 	return {}
+
+
+static func get_battle_bark(year_num: int, trigger_kind: String) -> Dictionary:
+	match trigger_kind:
+		"elite":
+			if year_num >= 5:
+				return {
+					"char_id": "bread_girl",
+					"expr": "calm",
+					"speaker": "面包 · 器魂预警",
+					"text": "爸，侧翼有十锁重装统领突进！借地形柱绕开冲锋！",
+				}
+			return {
+				"char_id": "hallelujah",
+				"expr": "tempting",
+				"speaker": "暗灭剑灵 · 哈雷路亚",
+				"text": "桀桀，十锁悬赏统领闻着血味来了！斩碎他的重甲！",
+			}
+		"boss_rage":
+			match year_num:
+				1:
+					return {"char_id": "frost_warden", "expr": "menacing", "speaker": "霜骸 · 寒渊狂暴", "text": "冰渊风暴——把你们连同魔剑彻底冻成冰雕！"}
+				2:
+					return {"char_id": "black_drake", "expr": "menacing", "speaker": "暗鳞 · 熔核暴走", "text": "吼嗷——！！（黑曜鳞甲裂开炽白火流，弹幕全面倍增）"}
+				3:
+					return {"char_id": "wailing_colossus", "expr": "menacing", "speaker": "哀嚎魔像 · 怨魂过载", "text": "嗡——！！神弃断碑共鸣，万千怨魂法球倾泻而出！"}
+				5:
+					return {"char_id": "king_warrior", "expr": "menacing", "speaker": "王之武者 · 黄金剑域", "text": "竟能逼我全力出剑……接下这漫天黄金剑雨！"}
+				_:
+					return {"char_id": "doomsday_arbiter", "expr": "menacing", "speaker": "终焉裁决者 · 末日审判", "text": "秩序崩坏不可饶恕——降下最终神罚星环！"}
+		"resonance":
+			return {
+				"char_id": "baichi",
+				"expr": "grim",
+				"speaker": "白痴 · 借势破敌",
+				"text": "地形柱蕴着元素灵脉——剑气震击，借它的冲击波清场！",
+			}
+		_:
+			return {
+				"char_id": "baichi",
+				"expr": "calm",
+				"speaker": "白痴",
+				"text": "稳住呼吸，继续突围。",
+			}
 
 
 static func _get_year_story(year_num: int) -> Dictionary:
@@ -48,6 +92,16 @@ static func _get_year_story(year_num: int) -> Dictionary:
 						{"side": "left", "char_id": "baichi", "expr": "grim", "text": "吵醒她了。第一剑·殇——剑未尽，敌已死。"},
 					],
 				},
+				"victory": {
+					"chapter_tag": "第 1 年 · 破围｜风雪之外的黎明",
+					"note": "击破冰封追猎统领后突围离城",
+					"left_default": "baichi",
+					"right_default": "bread_baby",
+					"lines": [
+						{"side": "right", "char_id": "bread_baby", "expr": "smile", "text": "咿……呀！（见风雪里的寒枪碎落，粉嫩小手轻轻拍了拍白痴的后颈）"},
+						{"side": "left", "char_id": "baichi", "expr": "soft", "text": "封锁线斩开了。睡吧小面包，天亮之前我们离开冰封都市。"},
+					],
+				},
 			}
 		2:
 			return {
@@ -80,6 +134,16 @@ static func _get_year_story(year_num: int) -> Dictionary:
 					"lines": [
 						{"side": "right", "char_id": "black_drake", "expr": "menacing", "text": "吼——！！（展开覆满熔岩裂纹的黑龙双翼，灼热吐息将岩柱烧得通红）"},
 						{"side": "left", "char_id": "baichi", "expr": "grim", "text": "体型很宽，正面硬拼会被龙翼扫中。小面包，抓稳了，绕侧斩落它！"},
+					],
+				},
+				"victory": {
+					"chapter_tag": "第 2 年 · 斩龙｜走出风沙洞窟",
+					"note": "击破黑龙窟凶兽暗鳞后休整前行",
+					"left_default": "baichi",
+					"right_default": "hallelujah",
+					"lines": [
+						{"side": "right", "char_id": "hallelujah", "expr": "tempting", "text": "哈哈哈，连黑龙窟的熔鳞凶兽都成了暗灭的养分！第二狱的滋味不错吧？"},
+						{"side": "left", "char_id": "baichi", "expr": "calm", "text": "吵够了就收敛血气。小面包饿了，先找有干净水源的镇子落脚。"},
 					],
 				},
 			}
@@ -116,6 +180,16 @@ static func _get_year_story(year_num: int) -> Dictionary:
 						{"side": "left", "char_id": "baichi", "expr": "grim", "text": "石躯厚重挡路，就用缠丝与穿透剑芒一点点削碎核心！"},
 					],
 				},
+				"victory": {
+					"chapter_tag": "第 3 年 · 翻岭｜神弃之地的微光",
+					"note": "击碎哀嚎魔像后翻越荒岭",
+					"left_default": "baichi",
+					"right_default": "bread_baby",
+					"lines": [
+						{"side": "right", "char_id": "bread_baby", "expr": "smile", "text": "爸……不痛痛……（伸出温热的小手贴在白痴染尘的衣襟上）"},
+						{"side": "left", "char_id": "baichi", "expr": "soft", "text": "嗯，不痛。哀嚎之岭已经翻过去了，前面的路会平坦些。"},
+					],
+				},
 			}
 		5:
 			return {
@@ -147,6 +221,16 @@ static func _get_year_story(year_num: int) -> Dictionary:
 					"lines": [
 						{"side": "right", "char_id": "king_warrior", "expr": "menacing", "text": "堂堂剑者竟与邪异魔剑共生！接下这式王者黄金剑——让我看看无心之魔凭何护人！"},
 						{"side": "left", "char_id": "baichi", "expr": "grim", "text": "不需要王道认可。挡在前面的，一并斩开！"},
+					],
+				},
+				"victory": {
+					"chapter_tag": "第 5 年 · 论剑｜无心之剑的答案",
+					"note": "银卷雪山击退王之武者后下山",
+					"left_default": "baichi",
+					"right_default": "king_warrior",
+					"lines": [
+						{"side": "right", "char_id": "king_warrior", "expr": "calm", "text": "……王者黄金剑竟折于六剑与暗魔合流之下。原来守护一人的执念，比王道更锋利。"},
+						{"side": "right", "char_id": "bread_girl", "expr": "smile", "text": "我就知道爸爸不会输！走吧走吧，山下的热汤面快凉啦！"},
 					],
 				},
 			}
@@ -182,6 +266,16 @@ static func _get_year_story(year_num: int) -> Dictionary:
 						{"side": "right", "char_id": "doomsday_arbiter", "expr": "menacing", "text": "末日倒数归零。法杖器魂理应回归创世秩序——凡躯魔剑，妄图违逆终焉裁决？"},
 						{"side": "right", "char_id": "bread_girl", "expr": "calm", "text": "我哪儿也不去！爸，我们一起赢下来！"},
 						{"side": "left", "char_id": "baichi", "expr": "nebula", "text": "听见了？她的去留不由神定。暗灭·六剑合流——斩！"},
+					],
+				},
+				"victory": {
+					"chapter_tag": "第 18 年 · 终章｜斩断末日之后",
+					"note": "终局击破宿命化身，父女携手归家",
+					"left_default": "baichi",
+					"right_default": "bread_girl",
+					"lines": [
+						{"side": "right", "char_id": "bread_girl", "expr": "smile", "text": "末日倒数停下来了……十八年的风雪，我们真的走到底了！"},
+						{"side": "left", "char_id": "baichi", "expr": "soft", "text": "嗯。魔剑归鞘，从今天起没有神魔宿命——回家了，面包。"},
 					],
 				},
 			}

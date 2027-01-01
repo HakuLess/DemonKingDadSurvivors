@@ -1,15 +1,55 @@
 extends Control
 
-# 程序化人物半身立绘组件（基于 character_catalog.gd 配置绘制 200x230 标准半身像并自适应缩放）
+# 高清人物半身立绘组件（优先加载 res://assets/portraits/*.png 透明贴图，兼容有框图鉴卡与无框视觉小说大立绘）
 
 const CHARACTER_CATALOG_SCRIPT: Script = preload("res://scripts/character_catalog.gd")
+
+static var _texture_cache: Dictionary = {}
 
 var character_id: String = "baichi"
 var expression: String = "calm"
 var active_speaker: bool = true
 var flip_facing: bool = false
 var nebula_unlocked: bool = false
+var frameless_tachie: bool = false
 var profile: Dictionary = {}
+var current_texture: Texture2D = null
+var current_texture_path: String = ""
+
+
+static func _load_portrait_texture(tex_key: String) -> Texture2D:
+	if _texture_cache.has(tex_key):
+		return _texture_cache[tex_key]
+	var res_path := "res://assets/portraits/%s.png" % tex_key
+	var tex: Texture2D = null
+	if ResourceLoader.exists(res_path):
+		tex = ResourceLoader.load(res_path) as Texture2D
+	if tex == null:
+		var abs_path := ProjectSettings.globalize_path(res_path)
+		if FileAccess.file_exists(abs_path):
+			var img := Image.load_from_file(abs_path)
+			if img != null and not img.is_empty():
+				tex = ImageTexture.create_from_image(img)
+	_texture_cache[tex_key] = tex
+	return tex
+
+
+func _resolve_texture_key() -> String:
+	if character_id == "baichi":
+		if expression == "hurt":
+			return "baichi_hurt"
+		if nebula_unlocked or expression == "nebula":
+			return "baichi_nebula"
+		return "baichi"
+	return character_id
+
+
+func has_loaded_texture() -> bool:
+	return current_texture != null
+
+
+func get_loaded_texture_path() -> String:
+	return current_texture_path
 
 
 func configure(
@@ -18,16 +58,24 @@ func configure(
 	is_active: bool = true,
 	min_size: Vector2 = Vector2(176, 204),
 	face_left: bool = false,
-	has_nebula_eye: bool = false
+	has_nebula_eye: bool = false,
+	is_frameless: bool = false
 ) -> void:
 	character_id = char_id
 	expression = expr
 	active_speaker = is_active
 	flip_facing = face_left
 	nebula_unlocked = has_nebula_eye
+	frameless_tachie = is_frameless
 	profile = CHARACTER_CATALOG_SCRIPT.get_character(char_id)
+	var tex_key := _resolve_texture_key()
+	current_texture_path = "res://assets/portraits/%s.png" % tex_key
+	current_texture = _load_portrait_texture(tex_key)
 	custom_minimum_size = min_size
-	modulate = Color.WHITE if active_speaker else Color(0.55, 0.59, 0.68, 0.88)
+	if frameless_tachie:
+		modulate = Color.WHITE if active_speaker else Color(0.50, 0.54, 0.64, 0.88)
+	else:
+		modulate = Color.WHITE if active_speaker else Color(0.55, 0.59, 0.68, 0.88)
 	queue_redraw()
 
 
@@ -40,8 +88,18 @@ func _draw() -> void:
 	var accent: Color = profile.get("accent", Color("82d4ff"))
 	var bg_tint: Color = profile.get("bg_tint", Color("141d2e"))
 
-	# Card backdrop & active speaker highlight frame
-	draw_rect(Rect2(Vector2.ZERO, Vector2(w, h)), Color(bg_tint.r, bg_tint.g, bg_tint.b, 0.96), true)
+	if current_texture == null:
+		var tex_key := _resolve_texture_key()
+		current_texture_path = "res://assets/portraits/%s.png" % tex_key
+		current_texture = _load_portrait_texture(tex_key)
+
+	if current_texture != null:
+		_draw_textured_portrait(w, h, accent, bg_tint)
+		return
+
+	# Fallback procedural bust only if external texture is missing
+	if not frameless_tachie:
+		draw_rect(Rect2(Vector2.ZERO, Vector2(w, h)), Color(bg_tint.r, bg_tint.g, bg_tint.b, 0.96), true)
 	var sx := w / 200.0
 	var sy := h / 230.0
 	var uniform := minf(sx, sy)
@@ -49,8 +107,6 @@ func _draw() -> void:
 	var face_sign := -1.0 if flip_facing else 1.0
 
 	draw_set_transform(origin, 0.0, Vector2(uniform * face_sign, uniform))
-
-	# Faction halo behind character bust
 	draw_circle(Vector2(0, -18), 66.0, Color(accent.r, accent.g, accent.b, 0.13 if active_speaker else 0.06))
 	draw_arc(Vector2(0, -18), 68.0, 0.0, TAU, 48, Color(accent.r, accent.g, accent.b, 0.36 if active_speaker else 0.15), 2.0, true)
 
@@ -80,9 +136,54 @@ func _draw() -> void:
 			_draw_bust_baichi()
 
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	var border_col := accent if active_speaker else Color(0.32, 0.38, 0.50, 0.65)
-	var border_w := 3.0 if active_speaker else 1.5
-	draw_rect(Rect2(Vector2(1, 1), Vector2(w - 2, h - 2)), border_col, false, border_w)
+	if not frameless_tachie:
+		var border_col := accent if active_speaker else Color(0.32, 0.38, 0.50, 0.65)
+		var border_w := 3.0 if active_speaker else 1.5
+		draw_rect(Rect2(Vector2(1, 1), Vector2(w - 2, h - 2)), border_col, false, border_w)
+
+
+func _draw_textured_portrait(w: float, h: float, accent: Color, bg_tint: Color) -> void:
+	var tex_size := current_texture.get_size()
+	var aspect := tex_size.x / maxf(tex_size.y, 1.0)
+
+	if not frameless_tachie:
+		draw_rect(Rect2(Vector2.ZERO, Vector2(w, h)), Color(bg_tint.r, bg_tint.g, bg_tint.b, 0.96), true)
+		var halo_r := minf(w, h) * 0.38
+		var halo_c := Vector2(w * 0.5, h * 0.44)
+		draw_circle(halo_c, halo_r, Color(accent.r, accent.g, accent.b, 0.14 if active_speaker else 0.06))
+		draw_arc(halo_c, halo_r + 3.0, 0.0, TAU, 48, Color(accent.r, accent.g, accent.b, 0.34 if active_speaker else 0.14), 1.8, true)
+	else:
+		if active_speaker:
+			var glow_r := minf(w, h) * 0.42
+			var glow_c := Vector2(w * 0.5, h * 0.48)
+			draw_circle(glow_c, glow_r, Color(accent.r, accent.g, accent.b, 0.13))
+			draw_arc(glow_c, glow_r * 0.88, 0.0, TAU, 48, Color(accent.r, accent.g, accent.b, 0.24), 2.2, true)
+
+	var draw_h := h * (0.99 if frameless_tachie else 0.96)
+	var draw_w := draw_h * aspect
+	if draw_w > w * (1.04 if frameless_tachie else 0.96):
+		draw_w = w * (1.04 if frameless_tachie else 0.96)
+		draw_h = draw_w / maxf(aspect, 0.1)
+
+	var y_lift := (0.0 if active_speaker else 10.0) if frameless_tachie else 0.0
+	var dest_pos := Vector2((w - draw_w) * 0.5, h - draw_h + y_lift)
+	var local_rect := Rect2(Vector2(-draw_w * 0.5, -draw_h * 0.5), Vector2(draw_w, draw_h))
+	var center := dest_pos + Vector2(draw_w * 0.5, draw_h * 0.5)
+	var face_sign := -1.0 if flip_facing else 1.0
+
+	if frameless_tachie:
+		draw_set_transform(center + Vector2(6.0, 8.0), 0.0, Vector2(face_sign, 1.0))
+		draw_texture_rect(current_texture, local_rect, false, Color(0.02, 0.03, 0.06, 0.48))
+
+	draw_set_transform(center, 0.0, Vector2(face_sign, 1.0))
+	draw_texture_rect(current_texture, local_rect, false, Color.WHITE)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	if not frameless_tachie:
+		var border_col := accent if active_speaker else Color(0.32, 0.38, 0.50, 0.65)
+		var border_w := 2.8 if active_speaker else 1.5
+		draw_rect(Rect2(Vector2(1, 1), Vector2(w - 2, h - 2)), border_col, false, border_w)
+		draw_rect(Rect2(Vector2(4, 4), Vector2(w - 8, h - 8)), Color(accent.r, accent.g, accent.b, 0.22), false, 1.0)
 
 
 func _draw_bust_baichi() -> void:

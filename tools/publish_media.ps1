@@ -1,7 +1,7 @@
 param(
-    [string]$SliceId = "slice-04",
-    [int]$Frames = 960,
-    [string]$VerifyScript = "res://tools/verify_slice_04.gd",
+    [string]$SliceId = "slice-05",
+    [int]$Frames = 990,
+    [string]$VerifyScript = "res://tools/verify_slice_05.gd",
     [switch]$PublishGhPages
 )
 
@@ -37,12 +37,12 @@ Write-Host "==> [3/4] Transcoding to mobile-friendly H.264 MP4..."
 if ($LASTEXITCODE -ne 0) { throw "ffmpeg MP4 transcode failed" }
 
 $FallbackShots = @(
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-gallery.png");    Time = "00:00:01.6" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-difficulty.png"); Time = "00:00:04.3" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-dialogue.png");   Time = "00:00:08.3" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-enemies.png");    Time = "00:00:13.4" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-boss.png");       Time = "00:00:25.8" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-defeat.png");     Time = "00:00:31.0" }
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-gallery.png");   Time = "00:00:01.7" },
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-dialogue.png");  Time = "00:00:06.9" },
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-resonance.png"); Time = "00:00:10.7" },
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-combat.png");    Time = "00:00:14.3" },
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-boss.png");      Time = "00:00:22.3" },
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-victory.png");   Time = "00:00:28.4" }
 )
 foreach ($item in $FallbackShots) {
     if (-not (Test-Path $item.Path)) {
@@ -62,7 +62,7 @@ if ($PublishGhPages) {
         $remotePath = "media/$($file.Name)"
         $existingSha = $null
         $ErrorActionPreference = "Continue"
-        $shaOut = & $GhCmd api "repos/HakuLess/DemonKingDadSurvivors/contents/${remotePath}?ref=gh-pages" --jq ".sha" 2>$null
+        $shaOut = & $GhCmd api -X GET "repos/HakuLess/DemonKingDadSurvivors/contents/$remotePath" -f ref=gh-pages --jq ".sha" 2>$null
         if ($LASTEXITCODE -eq 0 -and $shaOut) { $existingSha = $shaOut.Trim() }
         $ErrorActionPreference = "Stop"
 

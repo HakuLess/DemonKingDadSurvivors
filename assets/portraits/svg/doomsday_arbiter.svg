@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff9db"/>
+      <stop offset="45%" stop-color="#f2c864"/>
+      <stop offset="100%" stop-color="#996617"/>
+    </linearGradient>
+    <linearGradient id="abyss" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff4f7b"/>
+      <stop offset="50%" stop-color="#781232"/>
+      <stop offset="100%" stop-color="#1a0712"/>
+    </linearGradient>
+    <linearGradient id="lightRobe" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#f7f4fc"/>
+      <stop offset="65%" stop-color="#d2cae6"/>
+      <stop offset="100%" stop-color="#8f83b0"/>
+    </linearGradient>
+    <linearGradient id="darkRobe" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#341e42"/>
+      <stop offset="55%" stop-color="#1b0e26"/>
+      <stop offset="100%" stop-color="#0c0612"/>
+    </linearGradient>
+    <linearGradient id="hair" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="60%" stop-color="#ddd6f0"/>
+      <stop offset="100%" stop-color="#9488b5"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Celestial Astrolabe Judgment Wheel -->
+  <circle cx="300" cy="204" r="158" fill="none" stroke="url(#gold)" stroke-width="5.5"/>
+  <circle cx="300" cy="204" r="134" fill="none" stroke="#ff4f7b" stroke-width="2.8" stroke-dasharray="26 12"/>
+  <polygon points="300,22 316,66 284,66" fill="url(#gold)"/>
+  <polygon points="122,204 162,190 162,218" fill="url(#gold)"/>
+  <polygon points="478,204 438,190 438,218" fill="url(#abyss)"/>
+
+  <!-- Six Asymmetrical Seraph-Abyssal Wings -->
+  <g stroke="#1a0c1c" stroke-width="3" stroke-linejoin="round">
+    <path d="M236,280 C150,200 72,138 12,112 C40,186 98,252 212,316 Z" fill="url(#gold)"/>
+    <path d="M224,334 C126,296 50,280 4,292 C52,346 120,378 214,380 Z" fill="url(#gold)"/>
+    <path d="M224,392 C138,404 68,440 22,492 C92,488 158,458 226,434 Z" fill="url(#gold)"/>
+
+    <path d="M364,280 C450,200 528,138 588,112 C560,186 502,252 388,316 Z" fill="url(#abyss)"/>
+    <path d="M376,334 C474,296 550,280 596,292 C548,346 480,378 386,380 Z" fill="url(#abyss)"/>
+    <path d="M376,392 C462,404 532,440 578,492 C508,488 442,458 374,434 Z" fill="url(#abyss)"/>
+  </g>
+
+  <!-- Flowing Platinum Hair -->
+  <path d="M204,182 C168,286 140,414 122,542 C166,502 198,452 218,396 L382,396 C402,452 434,502 478,542 C460,414 432,286 396,182 Z"
+        fill="url(#hair)" stroke="#221730" stroke-width="2.8"/>
+
+  <!-- Duality Sacred/Void Vestments & Shoulder Armor -->
+  <g stroke="#150b1f" stroke-width="3.5" stroke-linejoin="round">
+    <path d="M172,338 L300,338 L300,800 L124,800 L152,544 Z" fill="url(#lightRobe)"/>
+    <path d="M300,338 L428,338 L448,544 L476,800 L300,800 Z" fill="url(#darkRobe)"/>
+    <path d="M144,348 C194,310 248,300 300,316 L300,436 L194,462 Z" fill="url(#lightRobe)" stroke="url(#gold)" stroke-width="3.5"/>
+    <path d="M456,348 C406,310 352,300 300,316 L300,436 L406,462 Z" fill="url(#darkRobe)" stroke="#ff4d79" stroke-width="3.5"/>
+  </g>
+
+  <!-- Core Eye of Final Judgment -->
+  <polygon points="300,334 338,408 300,488 262,408" fill="#180b21" stroke="url(#gold)" stroke-width="3.5"/>
+  <ellipse cx="300" cy="408" rx="16" ry="28" fill="#ff2e63"/>
+  <polygon points="300,386 306,408 300,430 294,408" fill="#fff6d6"/>
+  <polygon points="272,480 328,480 346,800 254,800" fill="#180d24" stroke="url(#gold)" stroke-width="3"/>
+  <line x1="300" y1="488" x2="300" y2="796" stroke="#ff4d79" stroke-width="3.5"/>
+
+  <!-- Sacred-Demonic Half-Split Porcelain Seraph Mask & Crown (Imposing Divine Boss!) -->
+  <g stroke="#1c1126" stroke-width="3.2" stroke-linejoin="round">
+    <path d="M238,156 L300,156 L300,306 C272,298 246,268 240,238 Z" fill="url(#lightRobe)"/>
+    <path d="M300,156 L362,156 L360,238 C354,268 328,298 300,306 Z" fill="url(#darkRobe)"/>
+    <!-- Luminous Golden Left Eye & Crimson Abyss Right Eye -->
+    <polygon points="252,208 290,214 284,225 256,220" fill="#ffe878" stroke="none"/>
+    <polygon points="348,208 310,214 316,225 344,220" fill="#ff2e63" stroke="none"/>
+    <!-- Vertical Golden Tear / Judgment Seal Line -->
+    <line x1="300" y1="156" x2="300" y2="306" stroke="url(#gold)" stroke-width="3"/>
+    <polygon points="300,178 308,196 300,212 292,196" fill="#ff2e63" stroke="none"/>
+    <!-- Side Hair Locks & Floating Seraph Crown -->
+    <path d="M238,162 C228,204 222,256 226,312 C236,274 244,234 248,196 Z" fill="url(#hair)"/>
+    <path d="M362,162 C372,204 378,256 374,312 C364,274 356,234 352,196 Z" fill="url(#hair)"/>
+    <polygon points="232,148 266,106 286,138 300,76 314,138 334,106 368,148 354,164 300,146 246,164"
+             fill="url(#gold)" stroke="#241510" stroke-width="3"/>
+  </g>
+</svg>

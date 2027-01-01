@@ -128,11 +128,13 @@ var spawned_elite_indices: Dictionary = {}
 var current_upgrade_choices: Array[String] = []
 var terrain_zones: Array[Dictionary] = []
 
-# Story beat tracking (intro / mid / pre_boss)
+# Story beat tracking (intro / mid / pre_boss / victory)
 var run_story_active: bool = true
 var story_intro_shown: bool = false
 var story_mid_shown: bool = false
 var story_pre_boss_shown: bool = false
+var story_victory_shown: bool = false
+var pending_victory_bonus_xp: int = 0
 var current_story_beat_id: String = ""
 var active_story_lines: Array = []
 var active_story_index: int = 0
@@ -141,10 +143,23 @@ var story_right_char: String = "bread_baby"
 var story_left_expr: String = "calm"
 var story_right_expr: String = "calm"
 var story_char_progress: float = 0.0
+var story_float_phase: float = 0.0
 
 var camera_shake: float = 0.0
+var camera_kick_offset: Vector2 = Vector2.ZERO
+var hitstop_end_usec: int = 0
+var hitstop_frames_left: int = 0
+var combo_count: int = 0
+var max_combo: int = 0
+var combo_timer: float = 0.0
+var resonance_blast_count: int = 0
+var resonance_bark_shown: bool = false
 var hurt_vignette_alpha: float = 0.0
 var low_hp_pulse_phase: float = 0.0
+var ground_decor: Array[Dictionary] = []
+var ground_scars: Array[Dictionary] = []
+var slash_effects: Array[Dictionary] = []
+var shatter_shards: Array[Dictionary] = []
 var defeat_effects: Array[Dictionary] = []
 var spark_particles: Array[Dictionary] = []
 var floating_texts: Array[Dictionary] = []
@@ -161,6 +176,14 @@ var storm_label: Label
 var boss_bar_panel: PanelContainer
 var boss_name_label: Label
 var boss_hp_bar: ProgressBar
+var combo_panel: PanelContainer
+var combo_label: Label
+var banter_panel: PanelContainer
+var banter_portrait: Control
+var banter_speaker_label: Label
+var banter_text_label: Label
+var banter_timer: float = 0.0
+var banter_show_count: int = 0
 var hurt_border_top: ColorRect
 var hurt_border_bottom: ColorRect
 var hurt_border_left: ColorRect
@@ -219,7 +242,30 @@ func _get_difficulty_cfg() -> Dictionary:
 	}
 
 
+func _exit_tree() -> void:
+	Engine.time_scale = 1.0
+
+
+func _trigger_hit_stop(frames: int = 2, scale_val: float = 0.24) -> void:
+	if state != RunState.PLAYING:
+		return
+	hitstop_frames_left = maxi(hitstop_frames_left, frames)
+	hitstop_end_usec = Time.get_ticks_usec() + 34000
+	Engine.time_scale = clampf(scale_val, 0.15, 1.0)
+
+
+func _restore_time_scale() -> void:
+	hitstop_frames_left = 0
+	hitstop_end_usec = 0
+	if Engine.time_scale != 1.0:
+		Engine.time_scale = 1.0
+
+
 func _process(delta: float) -> void:
+	if hitstop_frames_left > 0 or Engine.time_scale < 0.99:
+		hitstop_frames_left -= 1
+		if hitstop_frames_left <= 0 or Time.get_ticks_usec() >= hitstop_end_usec or state != RunState.PLAYING:
+			_restore_time_scale()
 	_update_visual_effects(delta)
 	if state == RunState.DIALOGUE:
 		_update_dialogue_typewriter(delta)
@@ -232,7 +278,7 @@ func _process(delta: float) -> void:
 	_check_scheduled_elites()
 
 	# Mid-stage Story Dialogue Trigger (at 50% stage duration)
-	if run_story_active and not story_mid_shown and not boss_spawned and elapsed >= stage_duration * 0.5:
+	if run_story_active and not story_mid_shown and not boss_spawned and elapsed >= stage_duration * 0.5 and elapsed < stage_duration:
 		story_mid_shown = true
 		if _start_story_beat("mid"):
 			_update_hud()
@@ -292,12 +338,58 @@ func _draw() -> void:
 	var bg_col: Color = current_stage.get("bg_color", Color("151e2e"))
 	var grid_col: Color = current_stage.get("grid_color", Color("212d42"))
 	var border_col: Color = current_stage.get("border_color", Color("6c8eb8"))
+	var accent_col: Color = current_stage.get("accent_color", Color("82d4ff"))
+	var theme := String(current_stage.get("terrain_theme", "ice_city"))
 
 	draw_rect(Rect2(Vector2(-1040, -740), Vector2(2080, 1480)), bg_col, true)
-	for x in range(-960, 961, 80):
-		draw_line(Vector2(x, -700), Vector2(x, 700), grid_col, 1.0)
-	for y in range(-640, 641, 80):
-		draw_line(Vector2(-1000, y), Vector2(1000, y), grid_col, 1.0)
+	var subtle_grid := Color(grid_col.r, grid_col.g, grid_col.b, 0.42)
+	for x in range(-960, 961, 120):
+		draw_line(Vector2(x, -700), Vector2(x, 700), subtle_grid, 1.0)
+	for y in range(-640, 641, 120):
+		draw_line(Vector2(-1000, y), Vector2(1000, y), subtle_grid, 1.0)
+
+	# Thematic Arena Centerpiece Landmark Crest + Scattered Environmental Ground Details
+	_draw_arena_centerpiece(theme, grid_col, accent_col)
+	for gd in ground_decor:
+		var gpos: Vector2 = gd["pos"]
+		var grot := float(gd["rot"])
+		var gsz := float(gd["size"])
+		var gkind := String(gd["kind"])
+		var dir := Vector2.from_angle(grot)
+		var perp := dir.orthogonal()
+		match gkind:
+			"ice_crack":
+				var p_mid := gpos + dir * (gsz * 0.45) + perp * (gsz * 0.16)
+				var p_end := gpos + dir * gsz
+				draw_polyline(PackedVector2Array([gpos - dir * (gsz * 0.35), p_mid, p_end]), Color(0.58, 0.84, 1.0, 0.20), 1.6, true)
+				draw_line(p_mid, p_mid + (dir + perp).normalized() * (gsz * 0.36), Color(0.72, 0.92, 1.0, 0.16), 1.2)
+			"sand_slab":
+				var poly := PackedVector2Array([
+					gpos - dir * gsz - perp * (gsz * 0.55),
+					gpos + dir * gsz - perp * (gsz * 0.45),
+					gpos + dir * (gsz * 0.85) + perp * (gsz * 0.58),
+					gpos - dir * (gsz * 0.92) + perp * (gsz * 0.50),
+				])
+				draw_colored_polygon(poly, Color(0.30, 0.22, 0.16, 0.28))
+				draw_line(gpos - dir * (gsz * 0.5), gpos + dir * (gsz * 0.55), Color(0.96, 0.48, 0.20, 0.16), 1.5)
+			"rune_tile":
+				draw_arc(gpos, gsz * 0.65, grot, grot + 4.2, 16, Color(0.76, 0.46, 1.0, 0.18), 1.6, true)
+				draw_line(gpos - dir * (gsz * 0.45), gpos + dir * (gsz * 0.45), Color(0.84, 0.56, 1.0, 0.16), 1.4)
+			"sword_relic":
+				draw_line(gpos - dir * (gsz * 0.55), gpos + dir * (gsz * 0.65), Color(0.78, 0.88, 1.0, 0.24), 2.4)
+				draw_line(gpos + dir * (gsz * 0.28) - perp * 6.0, gpos + dir * (gsz * 0.28) + perp * 6.0, Color(1.0, 0.84, 0.48, 0.26), 2.0)
+			_:
+				draw_arc(gpos, gsz * 0.6, grot, grot + 3.6, 16, Color(1.0, 0.36, 0.54, 0.20), 1.8, true)
+
+	# Fading Sword Scars carved onto the battlefield floor
+	for sc in ground_scars:
+		var spos: Vector2 = sc["pos"]
+		var sdir: Vector2 = sc["dir"]
+		var slen := float(sc["len"])
+		var sa := clampf(float(sc["timer"]) / float(sc["duration"]), 0.0, 1.0)
+		var scol: Color = sc["color"]
+		draw_line(spos - sdir * slen, spos + sdir * slen, Color(0.03, 0.04, 0.08, sa * 0.52), 3.4)
+		draw_line(spos - sdir * (slen * 0.82), spos + sdir * (slen * 0.82), Color(scol.r, scol.g, scol.b, sa * 0.32), 1.5)
 
 	for tz in terrain_zones:
 		var zpos: Vector2 = tz["pos"]
@@ -306,6 +398,7 @@ func _draw() -> void:
 		if zkind == "frost":
 			draw_circle(zpos, zr, Color(0.46, 0.80, 1.0, 0.14))
 			draw_arc(zpos, zr, 0.0, TAU, 40, Color(0.68, 0.90, 1.0, 0.35), 2.0, true)
+			draw_arc(zpos, zr * 0.62, -elapsed * 0.6, -elapsed * 0.6 + 4.4, 24, Color(0.82, 0.95, 1.0, 0.22), 1.5, true)
 		elif zkind == "quicksand":
 			draw_circle(zpos, zr, Color(0.84, 0.62, 0.32, 0.16))
 			draw_arc(zpos, zr * 0.68, elapsed * 1.6, elapsed * 1.6 + 4.2, 24, Color(0.95, 0.76, 0.44, 0.36), 2.2, true)
@@ -316,7 +409,8 @@ func _draw() -> void:
 			draw_circle(zpos, zr * pulse_p, Color(0.88, 0.28, 0.68, 0.22))
 			draw_arc(zpos, zr, 0.0, TAU, 36, Color(0.88, 0.38, 0.96, 0.48), 2.2, true)
 
-	draw_rect(Rect2(Vector2(-940, -640), Vector2(1880, 1280)), border_col, false, 3.5)
+	draw_rect(Rect2(Vector2(-940, -640), Vector2(1880, 1280)), border_col, false, 4.0)
+	draw_rect(Rect2(Vector2(-932, -632), Vector2(1864, 1264)), Color(accent_col.r, accent_col.g, accent_col.b, 0.25), false, 1.5)
 
 	var weather_kind := String(current_stage.get("weather", "snow"))
 	for wp in weather_particles:
@@ -333,16 +427,58 @@ func _draw() -> void:
 		var pos: Vector2 = fx["pos"]
 		var progress: float = 1.0 - float(fx["timer"]) / float(fx["duration"])
 		var max_r := float(fx.get("max_radius", 28.0))
-		var radius := lerpf(8.0, max_r, progress)
+		var radius := lerpf(8.0, max_r, ease(progress, 0.45))
 		var col: Color = fx.get("color", Color("ffdba4"))
-		draw_arc(pos, radius, 0.0, TAU, 28, Color(col.r, col.g, col.b, (1.0 - progress) * 0.82), 2.4, true)
+		draw_circle(pos, radius, Color(col.r, col.g, col.b, (1.0 - progress) * 0.14))
+		draw_arc(pos, radius, 0.0, TAU, 36, Color(col.r, col.g, col.b, (1.0 - progress) * 0.86), 3.0, true)
+
+	# Tumbling Shatter Shards on Enemy Kills
+	for sh in shatter_shards:
+		var sh_pos: Vector2 = sh["pos"]
+		var sh_ang := float(sh["rot"])
+		var sh_sz := float(sh["size"])
+		var sh_a := clampf(float(sh["timer"]) / float(sh["duration"]), 0.0, 1.0)
+		var sh_col: Color = sh["color"]
+		var d1 := Vector2.from_angle(sh_ang) * sh_sz
+		var d2 := Vector2.from_angle(sh_ang + 2.2) * (sh_sz * 0.78)
+		var d3 := Vector2.from_angle(sh_ang + 4.3) * (sh_sz * 0.85)
+		draw_colored_polygon(
+			PackedVector2Array([sh_pos + d1, sh_pos + d2, sh_pos + d3]),
+			Color(sh_col.r, sh_col.g, sh_col.b, sh_a * 0.92)
+		)
+
+	# Directional Angled Sword-Cut Gashes (Slash Impacts)
+	for sl in slash_effects:
+		var sl_pos: Vector2 = sl["pos"]
+		var sl_ang := float(sl["angle"])
+		var sl_len := float(sl["length"])
+		var sl_p := 1.0 - clampf(float(sl["timer"]) / float(sl["duration"]), 0.0, 1.0)
+		var sl_a := 1.0 - sl_p
+		var sl_col: Color = sl["color"]
+		var dir := Vector2.from_angle(sl_ang)
+		var norm := dir.orthogonal()
+		var half_l := sl_len * lerpf(0.55, 1.12, ease(sl_p, 0.35))
+		var half_w := maxf(1.4, float(sl["width"]) * (1.0 - sl_p * 0.75))
+		draw_colored_polygon(
+			PackedVector2Array([
+				sl_pos - dir * half_l,
+				sl_pos + norm * half_w,
+				sl_pos + dir * half_l,
+				sl_pos - norm * half_w,
+			]),
+			Color(sl_col.r, sl_col.g, sl_col.b, sl_a * 0.92)
+		)
+		draw_line(sl_pos - dir * (half_l * 0.78), sl_pos + dir * (half_l * 0.78), Color(1.0, 1.0, 1.0, sl_a * 0.95), maxf(1.2, half_w * 0.45))
+		if bool(sl.get("cross", false)):
+			var cdir := Vector2.from_angle(sl_ang + 1.18)
+			draw_line(sl_pos - cdir * (half_l * 0.56), sl_pos + cdir * (half_l * 0.56), Color(sl_col.r, sl_col.g, sl_col.b, sl_a * 0.80), maxf(1.4, half_w * 0.55))
 
 	for sp in spark_particles:
 		var spos: Vector2 = sp["pos"]
 		var svel: Vector2 = sp["vel"]
 		var salpha := clampf(float(sp["timer"]) / float(sp["duration"]), 0.0, 1.0)
 		var scol: Color = sp["color"]
-		draw_line(spos, spos - svel.normalized() * 7.5, Color(scol.r, scol.g, scol.b, salpha), 2.2)
+		draw_line(spos, spos - svel.normalized() * 8.5, Color(scol.r, scol.g, scol.b, salpha), 2.3)
 
 	var font := ThemeDB.fallback_font
 	if font != null:
@@ -354,6 +490,20 @@ func _draw() -> void:
 			var text := String(ft["text"])
 			draw_string_outline(font, fpos, text, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize, 3, Color(0.04, 0.05, 0.09, falpha * 0.92))
 			draw_string(font, fpos, text, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize, Color(fcol.r, fcol.g, fcol.b, falpha))
+
+
+func _draw_arena_centerpiece(theme: String, grid_col: Color, accent: Color) -> void:
+	var c_outer := Color(accent.r, accent.g, accent.b, 0.14)
+	var c_inner := Color(grid_col.r, grid_col.g, grid_col.b, 0.55)
+	draw_arc(Vector2.ZERO, 118.0, 0.0, TAU, 64, c_outer, 2.2, true)
+	draw_arc(Vector2.ZERO, 86.0, 0.0, TAU, 48, c_inner, 1.6, true)
+	var spokes := 6 if (theme == "ice_city" or theme == "snow_peak") else 8
+	for i in range(spokes):
+		var a := TAU * float(i) / float(spokes)
+		var p0 := Vector2.from_angle(a) * 34.0
+		var p1 := Vector2.from_angle(a) * 118.0
+		draw_line(p0, p1, c_outer, 1.5)
+	draw_arc(Vector2.ZERO, 34.0, elapsed * 0.25, elapsed * 0.25 + 4.6, 28, c_outer, 2.0, true)
 
 
 func _build_ui() -> void:
@@ -444,6 +594,53 @@ func _build_ui() -> void:
 	boss_hp_bar.add_theme_stylebox_override("fill", bar_fill)
 	boss_col.add_child(boss_hp_bar)
 
+	# Dynamic Combo Slash Badge (top-right under HUD/banner)
+	combo_panel = PanelContainer.new()
+	combo_panel.position = Vector2(1056, 62)
+	combo_panel.custom_minimum_size = Vector2(204, 38)
+	combo_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	combo_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.12, 0.06, 0.10, 0.92), Color("ff5c7c"), 10))
+	combo_panel.visible = false
+	root.add_child(combo_panel)
+
+	combo_label = _make_label("🔥 连斩 x2 · 锋芒初露", 15)
+	combo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	combo_label.modulate = Color("ffe39e")
+	combo_panel.add_child(combo_label)
+
+	# Non-Pausing Live Tactical Battle Banter Toast (top-left under HUD bar, clear of Boss HP bar!)
+	banter_panel = PanelContainer.new()
+	banter_panel.position = Vector2(16, 68)
+	banter_panel.custom_minimum_size = Vector2(328, 76)
+	banter_panel.size = Vector2(328, 76)
+	banter_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banter_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.08, 0.14, 0.93), Color("7cc8ff"), 8))
+	banter_panel.visible = false
+	root.add_child(banter_panel)
+
+	var banter_row := HBoxContainer.new()
+	banter_row.add_theme_constant_override("separation", 10)
+	banter_panel.add_child(banter_row)
+
+	banter_portrait = CHARACTER_PORTRAIT_SCRIPT.new() as Control
+	banter_portrait.custom_minimum_size = Vector2(50, 62)
+	banter_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banter_row.add_child(banter_portrait)
+
+	var banter_col := VBoxContainer.new()
+	banter_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	banter_col.add_theme_constant_override("separation", 2)
+	banter_row.add_child(banter_col)
+
+	banter_speaker_label = _make_label("白痴", 13)
+	banter_speaker_label.modulate = Color("8ce8ff")
+	banter_col.add_child(banter_speaker_label)
+
+	banter_text_label = _make_label("", 12)
+	banter_text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	banter_text_label.modulate = Color("eef5ff")
+	banter_col.add_child(banter_text_label)
+
 	# Visual-Novel Story Dialogue Cutscene Layer
 	_build_dialogue_ui(root)
 
@@ -505,23 +702,23 @@ func _build_dialogue_ui(root: Control) -> void:
 	dialogue_chapter_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_hbox.add_child(dialogue_chapter_label)
 
-	# Left & Right Bust Portraits standing above the dialogue box
+	# Large Frameless《风色幻想》Standing Tachie Portraits above the dialogue box
 	dialogue_left_portrait = CHARACTER_PORTRAIT_SCRIPT.new() as Control
-	dialogue_left_portrait.position = Vector2(64, 232)
-	dialogue_left_portrait.size = Vector2(198, 228)
+	dialogue_left_portrait.position = Vector2(54, 88)
+	dialogue_left_portrait.size = Vector2(296, 395)
 	dialogue_left_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dialogue_root.add_child(dialogue_left_portrait)
 
 	dialogue_right_portrait = CHARACTER_PORTRAIT_SCRIPT.new() as Control
-	dialogue_right_portrait.position = Vector2(1018, 232)
-	dialogue_right_portrait.size = Vector2(198, 228)
+	dialogue_right_portrait.position = Vector2(930, 88)
+	dialogue_right_portrait.size = Vector2(296, 395)
 	dialogue_right_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dialogue_root.add_child(dialogue_right_portrait)
 
 	# Bottom Visual-Novel Dialogue Box
 	dialogue_box_panel = PanelContainer.new()
-	dialogue_box_panel.position = Vector2(54, 470)
-	dialogue_box_panel.size = Vector2(1172, 220)
+	dialogue_box_panel.position = Vector2(54, 472)
+	dialogue_box_panel.size = Vector2(1172, 218)
 	dialogue_box_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.07, 0.13, 0.96), Color("7cc8ff"), 20))
 	dialogue_root.add_child(dialogue_box_panel)
 
@@ -598,10 +795,12 @@ func _start_story_beat(beat_id: String) -> bool:
 	story_left_expr = "calm"
 	story_right_expr = "calm"
 
+	_restore_time_scale()
 	state = RunState.DIALOGUE
 	player.controls_enabled = false
 	get_tree().paused = true
 	overlay.visible = false
+	banter_panel.visible = false
 	dialogue_root.visible = true
 	dialogue_chapter_label.text = "📖 %s" % String(beat.get("chapter_tag", "剧情演出"))
 	_present_current_story_line()
@@ -627,10 +826,10 @@ func _present_current_story_line() -> void:
 		story_right_expr = expr
 
 	var has_nebula := player != null and player.nebula_eye_level > 0
-	dialogue_left_portrait.call("configure", story_left_char, story_left_expr, side == "left", Vector2(198, 228), false, has_nebula)
-	dialogue_right_portrait.call("configure", story_right_char, story_right_expr, side == "right", Vector2(198, 228), false, has_nebula)
-	dialogue_left_portrait.position.y = 222.0 if side == "left" else 238.0
-	dialogue_right_portrait.position.y = 222.0 if side == "right" else 238.0
+	dialogue_left_portrait.call("configure", story_left_char, story_left_expr, side == "left", Vector2(296, 395), false, has_nebula, true)
+	dialogue_right_portrait.call("configure", story_right_char, story_right_expr, side == "right", Vector2(296, 395), false, has_nebula, true)
+	dialogue_left_portrait.position.y = 84.0 if side == "left" else 98.0
+	dialogue_right_portrait.position.y = 84.0 if side == "right" else 98.0
 
 	var speaker_profile: Dictionary = CHARACTER_CATALOG_SCRIPT.get_character(char_id)
 	var accent: Color = speaker_profile.get("accent", Color("82d4ff"))
@@ -644,10 +843,19 @@ func _present_current_story_line() -> void:
 	dialogue_text_label.visible_characters = 1
 	dialogue_progress_label.text = "对话 %d / %d" % [active_story_index + 1, active_story_lines.size()]
 	var is_last := active_story_index >= active_story_lines.size() - 1
-	dialogue_next_btn.text = "⚔ 开始战斗 [Space]" if is_last else "▶ 下一句 [Space]"
+	if is_last and current_story_beat_id == "victory":
+		dialogue_next_btn.text = "🏆 完成本年结算 [Space]"
+	else:
+		dialogue_next_btn.text = "⚔ 开始战斗 [Space]" if is_last else "▶ 下一句 [Space]"
 
 
 func _update_dialogue_typewriter(delta: float) -> void:
+	story_float_phase += delta * 2.6
+	if dialogue_left_portrait != null and dialogue_right_portrait != null:
+		var left_active := bool(dialogue_left_portrait.get("active_speaker"))
+		var bob := sin(story_float_phase) * 3.0
+		dialogue_left_portrait.position.y = (84.0 + bob) if left_active else 98.0
+		dialogue_right_portrait.position.y = 98.0 if left_active else (84.0 + bob)
 	var total_chars := dialogue_text_label.get_total_character_count()
 	if dialogue_text_label.visible_characters >= 0 and dialogue_text_label.visible_characters < total_chars:
 		story_char_progress += delta * DIALOGUE_CHARS_PER_SEC
@@ -677,13 +885,39 @@ func _skip_story_beat() -> void:
 
 
 func _finish_story_beat() -> void:
+	var finished_beat := current_story_beat_id
 	dialogue_root.visible = false
 	active_story_lines.clear()
 	current_story_beat_id = ""
+	if finished_beat == "victory":
+		_end_run(true, pending_victory_bonus_xp)
+		return
 	_get_tree_unpause()
 	state = RunState.PLAYING
 	player.controls_enabled = true
 	_update_hud()
+
+
+func _show_battle_banter(trigger_kind: String) -> void:
+	if banter_panel == null or state != RunState.PLAYING:
+		return
+	var bark: Dictionary = STORY_CATALOG_SCRIPT.get_battle_bark(selected_year, trigger_kind)
+	if bark.is_empty():
+		return
+	var cid := String(bark.get("char_id", "baichi"))
+	var expr := String(bark.get("expr", "calm"))
+	var prof: Dictionary = CHARACTER_CATALOG_SCRIPT.get_character(cid)
+	var accent: Color = prof.get("accent", Color("7cc8ff"))
+	var has_nebula := player != null and player.nebula_eye_level > 0
+	banter_portrait.call("configure", cid, expr, true, Vector2(50, 62), false, has_nebula, false)
+	banter_speaker_label.text = String(bark.get("speaker", prof.get("name", cid)))
+	banter_speaker_label.modulate = accent
+	banter_text_label.text = String(bark.get("text", ""))
+	banter_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.08, 0.14, 0.94), accent, 8))
+	banter_panel.modulate.a = 1.0
+	banter_panel.visible = true
+	banter_timer = 3.1
+	banter_show_count += 1
 
 
 func _make_panel_style(bg: Color, border: Color, pad: int) -> StyleBoxFlat:
@@ -836,7 +1070,7 @@ func _show_start_screen() -> void:
 	stage_heading.modulate = accent
 	detail_col.add_child(stage_heading)
 
-	var terrain_line := _make_label("特色地形：%s  ｜  三段立绘剧情：开场 / 50%%中盘 / 首领战前" % String(current_stage.get("terrain_label", "")), 13)
+	var terrain_line := _make_label("特色地形：%s（剑击触发共鸣冲击波）  ｜  四段《风色幻想》大立绘剧情：开场 / 中盘 / 战前 / 斩首收官" % String(current_stage.get("terrain_label", "")), 13)
 	terrain_line.modulate = Color("9be4ff")
 	detail_col.add_child(terrain_line)
 
@@ -1073,8 +1307,11 @@ func _start_run(year_num: int = -1, with_story: Variant = null) -> void:
 	story_intro_shown = false
 	story_mid_shown = false
 	story_pre_boss_shown = false
+	story_victory_shown = false
+	pending_victory_bonus_xp = 0
 	dialogue_root.visible = false
 
+	_restore_time_scale()
 	_get_tree_unpause()
 	_clear_run_objects()
 	state = RunState.PLAYING
@@ -1087,7 +1324,18 @@ func _start_run(year_num: int = -1, with_story: Variant = null) -> void:
 	boss_spawned = false
 	active_boss = null
 	boss_bar_panel.visible = false
+	combo_count = 0
+	max_combo = 0
+	combo_timer = 0.0
+	resonance_blast_count = 0
+	resonance_bark_shown = false
+	banter_timer = 0.0
+	if combo_panel != null:
+		combo_panel.visible = false
+	if banter_panel != null:
+		banter_panel.visible = false
 	camera_shake = 0.0
+	camera_kick_offset = Vector2.ZERO
 	hurt_vignette_alpha = 0.0
 	_apply_hurt_frame_alpha(0.0)
 	spawned_elite_indices.clear()
@@ -1095,6 +1343,7 @@ func _start_run(year_num: int = -1, with_story: Variant = null) -> void:
 
 	var mods: Dictionary = progression.call("build_player_modifiers")
 	player.reset_for_run(mods)
+	player.set_stage_year(selected_year)
 	player.controls_enabled = true
 	_build_stage_terrain()
 	overlay.visible = false
@@ -1109,6 +1358,7 @@ func _start_run(year_num: int = -1, with_story: Variant = null) -> void:
 
 func _build_stage_terrain() -> void:
 	terrain_zones.clear()
+	ground_decor.clear()
 	var theme := String(current_stage.get("terrain_theme", "ice_city"))
 	var pillar_spots := [
 		Vector2(-310, -195),
@@ -1123,6 +1373,29 @@ func _build_stage_terrain() -> void:
 		add_child(pillar)
 		var r := 29.0 if idx < 4 else 25.0
 		pillar.call("configure", pillar_spots[idx], theme, r)
+		if pillar.has_signal("resonance_triggered"):
+			pillar.connect("resonance_triggered", Callable(self, "_on_pillar_resonance_triggered"))
+
+	# Deterministic thematic ground details across the arena
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20270100 + selected_year * 97
+	var decor_kind := "ice_crack"
+	match theme:
+		"sand_cavern":
+			decor_kind = "sand_slab"
+		"wailing_ridge":
+			decor_kind = "rune_tile"
+		"snow_peak":
+			decor_kind = "sword_relic"
+		"doomsday_altar":
+			decor_kind = "altar_arc"
+	for _i in range(28):
+		ground_decor.append({
+			"pos": Vector2(rng.randf_range(-860.0, 860.0), rng.randf_range(-560.0, 560.0)),
+			"rot": rng.randf_range(0.0, TAU),
+			"size": rng.randf_range(26.0, 54.0),
+			"kind": decor_kind,
+		})
 
 	var zone_kind := "frost"
 	if theme == "sand_cavern":
@@ -1236,8 +1509,89 @@ func _spawn_stage_boss() -> void:
 	})
 
 
+func _on_pillar_resonance_triggered(world_pos: Vector2, theme: String, radius: float) -> void:
+	resonance_blast_count += 1
+	var col := Color("78dcff")
+	var title_str := "✦ 寒霜剑鸣！"
+	var dmg := 6
+	var kb := 195.0
+	match theme:
+		"sand_cavern":
+			col = Color("ff8e42")
+			title_str = "✦ 熔脉震爆！"
+			dmg = 8
+			kb = 250.0
+		"wailing_ridge":
+			col = Color("c978ff")
+			title_str = "✦ 断碑怨鸣！"
+			dmg = 8
+			kb = 210.0
+		"snow_peak":
+			col = Color("ffe082")
+			title_str = "✦ 剑冢齐鸣！"
+			dmg = 8
+			kb = 220.0
+		"doomsday_altar":
+			col = Color("ff4f7b")
+			title_str = "✦ 神坛裂震！"
+			dmg = 9
+			kb = 240.0
+
+	defeat_effects.append({
+		"pos": world_pos,
+		"timer": 0.40,
+		"duration": 0.40,
+		"max_radius": radius,
+		"color": col,
+	})
+	for i in range(6):
+		var a := TAU * float(i) / 6.0 + 0.25
+		slash_effects.append({
+			"pos": world_pos + Vector2.from_angle(a) * 34.0,
+			"angle": a,
+			"length": 42.0,
+			"width": 5.5,
+			"color": col,
+			"cross": false,
+			"timer": 0.22,
+			"duration": 0.22,
+		})
+	floating_texts.append({
+		"pos": world_pos + Vector2(0, -34),
+		"vel": Vector2(0, -32),
+		"text": title_str,
+		"color": col,
+		"size": 19,
+		"timer": 0.95,
+		"duration": 0.95,
+	})
+	add_camera_shake(5.2)
+	_trigger_hit_stop(2, 0.28)
+	if not resonance_bark_shown:
+		resonance_bark_shown = true
+		_show_battle_banter("resonance")
+
+	var r_sq := radius * radius
+	for candidate in get_tree().get_nodes_in_group("enemies"):
+		if not is_instance_valid(candidate):
+			continue
+		var enemy := candidate as Node2D
+		if enemy == null or enemy.global_position.distance_squared_to(world_pos) > r_sq:
+			continue
+		var push_dir := world_pos.direction_to(enemy.global_position)
+		if push_dir.length_squared() < 0.001:
+			push_dir = Vector2.RIGHT
+		if theme == "ice_city" or theme == "snow_peak":
+			enemy.call("apply_entangle", 2.2, 0.48)
+		elif theme == "wailing_ridge" or theme == "doomsday_altar":
+			enemy.call("apply_nebula_curse", 4.5, 6)
+		enemy.call("take_damage", dmg, push_dir * kb, "resonance")
+
+
 func _on_boss_enraged(boss_name: String) -> void:
 	add_camera_shake(9.5)
+	_trigger_hit_stop(3, 0.22)
+	_show_battle_banter("boss_rage")
 	boss_bar_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.18, 0.05, 0.10, 0.96), Color("ff2e58"), 12))
 	if is_instance_valid(active_boss):
 		defeat_effects.append({
@@ -1268,6 +1622,7 @@ func _on_boss_health_changed(current: int, maximum: int, boss_name: String) -> v
 func _on_stage_boss_defeated(world_position: Vector2, value: int, _is_elite: bool) -> void:
 	defeated_count += 1
 	player.on_enemy_killed()
+	_spawn_shatter_and_scar(world_position, Color("ffe078"), 10, 38.0)
 	defeat_effects.append({
 		"pos": world_position,
 		"timer": 0.45,
@@ -1278,10 +1633,16 @@ func _on_stage_boss_defeated(world_position: Vector2, value: int, _is_elite: boo
 	boss_bar_panel.visible = false
 	active_boss = null
 	if state == RunState.PLAYING:
+		if run_story_active and not story_victory_shown:
+			story_victory_shown = true
+			pending_victory_bonus_xp = value
+			if _start_story_beat("victory"):
+				return
 		_end_run(true, value)
 
 
 func _pause_run() -> void:
+	_restore_time_scale()
 	state = RunState.PAUSED
 	get_tree().paused = true
 	overlay_panel.custom_minimum_size = Vector2(480, 0)
@@ -1297,9 +1658,14 @@ func _pause_run() -> void:
 
 
 func _return_to_title() -> void:
+	_restore_time_scale()
 	_get_tree_unpause()
 	_clear_run_objects()
 	boss_bar_panel.visible = false
+	if combo_panel != null:
+		combo_panel.visible = false
+	if banter_panel != null:
+		banter_panel.visible = false
 	dialogue_root.visible = false
 	player.controls_enabled = false
 	player.reset_for_run()
@@ -1313,11 +1679,16 @@ func _resume_run() -> void:
 
 
 func _end_run(won: bool, _bonus_xp: int = 0) -> void:
+	_restore_time_scale()
 	state = RunState.ENDED
 	last_run_won = won
 	last_run_diff_cfg = _get_difficulty_cfg().duplicate()
 	player.controls_enabled = false
 	boss_bar_panel.visible = false
+	if combo_panel != null:
+		combo_panel.visible = false
+	if banter_panel != null:
+		banter_panel.visible = false
 	dialogue_root.visible = false
 	get_tree().paused = true
 
@@ -1448,6 +1819,7 @@ func _open_talents_from_end() -> void:
 
 
 func _open_upgrade(forced_ids: Array[String] = []) -> void:
+	_restore_time_scale()
 	state = RunState.UPGRADING
 	get_tree().paused = true
 	_clear_overlay()
@@ -1633,6 +2005,7 @@ func _spawn_specific_enemy(enemy_type: int, custom_pos: Vector2 = Vector2.INF) -
 		PrototypeEnemy.Archetype.ELITE_WARDEN:
 			base_hp = 34
 			base_spd = 66.0
+			_show_battle_banter("elite")
 			floating_texts.append({
 				"pos": enemy.global_position + Vector2(0, -34),
 				"vel": Vector2(0, -24),
@@ -1693,35 +2066,85 @@ func _on_enemy_damaged(world_position: Vector2, amount: int, source_tag: String,
 	var num_col := Color("ffdce4")
 	var spark_col := Color("ff4d6a")
 	var font_sz := 17
+	var slash_len := 28.0
+	var slash_w := 4.8
+	var is_cross := false
 	match source_tag:
 		"storm":
 			num_col = Color("8ceeff")
 			spark_col = Color("6bd8ff")
 			font_sz = 20
+			slash_len = 36.0
+			slash_w = 5.6
+			is_cross = true
 		"chongming":
 			num_col = Color("96ffe8")
 			spark_col = Color("52f2d0")
 			font_sz = 16
+			slash_len = 22.0
+			slash_w = 3.8
 		"lian":
 			num_col = Color("f8a6e8")
 			spark_col = Color("f068d0")
 			font_sz = 15
+			slash_len = 24.0
+			slash_w = 3.4
+			is_cross = true
 		"luoye":
 			num_col = Color("d2ff96")
 			spark_col = Color("b6f478")
 			font_sz = 18
+			slash_len = 32.0
+			slash_w = 4.6
 		"moon":
 			num_col = Color("e4f4ff")
 			spark_col = Color("9ed4ff")
 			font_sz = 22
+			slash_len = 46.0
+			slash_w = 7.2
+			is_cross = true
 		"curse_blast":
 			num_col = Color("ff80b5")
 			spark_col = Color("ff2e6e")
 			font_sz = 20
+			slash_len = 38.0
+			slash_w = 6.2
+			is_cross = true
+		"resonance":
+			num_col = Color("ffe69c")
+			spark_col = Color("ffd46b")
+			font_sz = 20
+			slash_len = 38.0
+			slash_w = 6.0
+			is_cross = true
+
+	# Update Combo Slash Counter
+	combo_count += 1
+	max_combo = maxi(max_combo, combo_count)
+	combo_timer = 3.2
+	_refresh_combo_badge()
+
+	# Spawn Directional Angled Sword-Cut Gash
+	var hit_vec := Vector2.RIGHT
+	if is_instance_valid(player):
+		var to_hit := player.global_position.direction_to(world_position)
+		if to_hit.length_squared() > 0.001:
+			hit_vec = to_hit
+	var cut_angle := hit_vec.angle() + randf_range(-0.42, 0.42) + (0.65 if combo_count % 2 == 0 else -0.55)
+	slash_effects.append({
+		"pos": world_position,
+		"angle": cut_angle,
+		"length": slash_len * (1.22 if killed else 1.0),
+		"width": slash_w * (1.18 if killed else 1.0),
+		"color": spark_col,
+		"cross": is_cross or killed,
+		"timer": 0.17 if not killed else 0.22,
+		"duration": 0.17 if not killed else 0.22,
+	})
 
 	floating_texts.append({
 		"pos": world_position + Vector2(randf_range(-10.0, 10.0), -16.0),
-		"vel": Vector2(randf_range(-18.0, 18.0), -46.0),
+		"vel": Vector2(randf_range(-18.0, 18.0), -48.0),
 		"text": "-%d" % amount,
 		"color": num_col,
 		"size": font_sz,
@@ -1729,20 +2152,72 @@ func _on_enemy_damaged(world_position: Vector2, amount: int, source_tag: String,
 		"duration": 0.48,
 	})
 
-	var spark_count := 6 if killed else 4
+	var spark_count := 7 if killed else 4
 	for _i in range(spark_count):
-		var a := randf_range(0.0, TAU)
+		var a := cut_angle + randf_range(-0.9, 0.9)
 		spark_particles.append({
 			"pos": world_position,
-			"vel": Vector2.from_angle(a) * randf_range(95.0, 210.0),
+			"vel": Vector2.from_angle(a) * randf_range(105.0, 235.0),
 			"color": spark_col,
-			"timer": 0.20,
-			"duration": 0.20,
+			"timer": 0.21,
+			"duration": 0.21,
 		})
 
-	if killed:
-		add_camera_shake(1.8)
+	if source_tag == "moon" or source_tag == "curse_blast":
+		camera_kick_offset = hit_vec * 4.2
+		_trigger_hit_stop(2, 0.26)
+	elif killed:
+		camera_kick_offset = hit_vec * 2.6
+		add_camera_shake(2.0)
 	queue_redraw()
+
+
+func _refresh_combo_badge() -> void:
+	if combo_panel == null:
+		return
+	if combo_count < 2 or state != RunState.PLAYING:
+		combo_panel.visible = false
+		return
+	var rank := "锋芒初露"
+	var col := Color("9be7ff")
+	if combo_count >= 35:
+		rank = "魔剑无双"
+		col = Color("ff5c8a")
+	elif combo_count >= 18:
+		rank = "剑势如虹"
+		col = Color("ffd86b")
+	elif combo_count >= 8:
+		rank = "疾风连斩"
+		col = Color("7ef2c8")
+	combo_label.text = "🔥 连斩 x%d · %s" % [combo_count, rank]
+	combo_label.modulate = col
+	combo_panel.visible = true
+
+
+func _spawn_shatter_and_scar(world_position: Vector2, col: Color, shard_count: int = 5, scar_len: float = 22.0) -> void:
+	var cut_dir := Vector2.from_angle(randf_range(0.0, TAU))
+	ground_scars.append({
+		"pos": world_position,
+		"dir": cut_dir,
+		"len": scar_len,
+		"color": col,
+		"timer": 2.6,
+		"duration": 2.6,
+	})
+	if ground_scars.size() > 28:
+		ground_scars.pop_front()
+	for _i in range(shard_count):
+		var a := randf_range(0.0, TAU)
+		shatter_shards.append({
+			"pos": world_position,
+			"vel": Vector2.from_angle(a) * randf_range(85.0, 195.0),
+			"rot": randf_range(0.0, TAU),
+			"spin": randf_range(-11.0, 11.0),
+			"size": randf_range(4.2, 7.8),
+			"color": col,
+			"timer": 0.34,
+			"duration": 0.34,
+		})
 
 
 func _on_player_damage_taken(amount: int, current: int, maximum: int) -> void:
@@ -1788,8 +2263,19 @@ func _apply_hurt_frame_alpha(alpha_val: float) -> void:
 	hurt_border_right.color = col
 
 
-func _on_storm_triggered(_origin: Vector2, _radius: float, hit_count: int) -> void:
+func _on_storm_triggered(origin: Vector2, radius: float, hit_count: int) -> void:
 	add_camera_shake(minf(3.8 + float(hit_count) * 0.6, 7.5))
+	if hit_count >= 2:
+		_trigger_hit_stop(2, 0.26)
+	for pillar in get_tree().get_nodes_in_group("terrain_pillars"):
+		if not is_instance_valid(pillar):
+			continue
+		var pnode := pillar as Node2D
+		if pnode != null:
+			var pr := float(pnode.get("pillar_radius")) if pnode.get("pillar_radius") != null else 28.0
+			var eff_r := radius + pr + 14.0
+			if origin.distance_squared_to(pnode.global_position) <= eff_r * eff_r and pnode.has_method("on_sword_hit"):
+				pnode.call("on_sword_hit", origin, "storm")
 
 
 func _on_enemy_defeated(world_position: Vector2, value: int, is_elite: bool = false) -> void:
@@ -1799,6 +2285,7 @@ func _on_enemy_defeated(world_position: Vector2, value: int, is_elite: bool = fa
 	orb.amount = value
 	orb.global_position = world_position
 	add_child(orb)
+	_spawn_shatter_and_scar(world_position, Color("ffd36b") if is_elite else Color("ff5c7c"), 8 if is_elite else 5, 30.0 if is_elite else 20.0)
 	defeat_effects.append({
 		"pos": world_position,
 		"timer": 0.34 if is_elite else 0.26,
@@ -1808,6 +2295,7 @@ func _on_enemy_defeated(world_position: Vector2, value: int, is_elite: bool = fa
 	})
 	if is_elite:
 		add_camera_shake(7.5)
+		_trigger_hit_stop(3, 0.22)
 	queue_redraw()
 	_update_hud()
 
@@ -1857,12 +2345,56 @@ func _update_visual_effects(delta: float) -> void:
 		wp["pos"] = p
 
 	if player_camera != null:
-		if camera_shake > 0.05 and state == RunState.PLAYING:
-			player_camera.offset = Vector2(randf_range(-camera_shake, camera_shake), randf_range(-camera_shake, camera_shake))
+		camera_kick_offset = camera_kick_offset.move_toward(Vector2.ZERO, 32.0 * delta)
+		if (camera_shake > 0.05 or camera_kick_offset.length_squared() > 0.04) and state == RunState.PLAYING:
+			player_camera.offset = camera_kick_offset + Vector2(randf_range(-camera_shake, camera_shake), randf_range(-camera_shake, camera_shake))
 			camera_shake = move_toward(camera_shake, 0.0, 26.0 * delta)
 		else:
 			player_camera.offset = Vector2.ZERO
 			camera_shake = 0.0
+
+	if combo_timer > 0.0 and state == RunState.PLAYING:
+		combo_timer = maxf(combo_timer - delta, 0.0)
+		if combo_timer <= 0.0:
+			combo_count = 0
+			_refresh_combo_badge()
+
+	if banter_timer > 0.0 and state == RunState.PLAYING:
+		banter_timer = maxf(banter_timer - delta, 0.0)
+		if banter_panel != null:
+			banter_panel.modulate.a = clampf(banter_timer / 0.45, 0.0, 1.0)
+			if banter_timer <= 0.0:
+				banter_panel.visible = false
+
+	if not slash_effects.is_empty():
+		var next_sl: Array[Dictionary] = []
+		for sl in slash_effects:
+			var t := float(sl["timer"]) - delta
+			if t > 0.0:
+				sl["timer"] = t
+				next_sl.append(sl)
+		slash_effects = next_sl
+
+	if not shatter_shards.is_empty():
+		var next_sh: Array[Dictionary] = []
+		for sh in shatter_shards:
+			var t := float(sh["timer"]) - delta
+			if t > 0.0:
+				sh["timer"] = t
+				sh["pos"] = Vector2(sh["pos"]) + Vector2(sh["vel"]) * delta
+				sh["vel"] = Vector2(sh["vel"]).move_toward(Vector2.ZERO, 420.0 * delta)
+				sh["rot"] = float(sh["rot"]) + float(sh["spin"]) * delta
+				next_sh.append(sh)
+		shatter_shards = next_sh
+
+	if not ground_scars.is_empty():
+		var next_sc: Array[Dictionary] = []
+		for sc in ground_scars:
+			var t := float(sc["timer"]) - delta
+			if t > 0.0:
+				sc["timer"] = t
+				next_sc.append(sc)
+		ground_scars = next_sc
 
 	if not defeat_effects.is_empty():
 		var next_fx: Array[Dictionary] = []
@@ -1954,6 +2486,10 @@ func _update_hud() -> void:
 
 func _clear_run_objects() -> void:
 	defeat_effects.clear()
+	slash_effects.clear()
+	shatter_shards.clear()
+	ground_scars.clear()
+	ground_decor.clear()
 	spark_particles.clear()
 	floating_texts.clear()
 	terrain_zones.clear()

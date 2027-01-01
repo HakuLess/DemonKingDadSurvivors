@@ -78,6 +78,8 @@ var nebula_blast_damage: int = 5
 
 var hit_flash_timer: float = 0.0
 var hit_recoil_timer: float = 0.0
+var impact_squash_timer: float = 0.0
+var last_hit_dir: Vector2 = Vector2.RIGHT
 var anim_phase: float = 0.0
 
 
@@ -304,6 +306,7 @@ func _physics_process(delta: float) -> void:
 	touch_timer = maxf(touch_timer - delta, 0.0)
 	hit_flash_timer = maxf(hit_flash_timer - delta, 0.0)
 	hit_recoil_timer = maxf(hit_recoil_timer - delta, 0.0)
+	impact_squash_timer = maxf(impact_squash_timer - delta, 0.0)
 	entangle_timer = maxf(entangle_timer - delta, 0.0)
 	nebula_curse_timer = maxf(nebula_curse_timer - delta, 0.0)
 	knockback_velocity = knockback_velocity.move_toward(Vector2.ZERO, 920.0 * delta)
@@ -539,7 +542,15 @@ func take_damage(amount: int, knockback: Vector2 = Vector2.ZERO, source_tag: Str
 		final_dmg = maxi(int(round(float(amount) * 1.45)), amount + 1)
 	health = maxi(health - final_dmg, 0)
 	if knockback != Vector2.ZERO:
+		last_hit_dir = knockback.normalized()
 		knockback_velocity += knockback * (1.0 - knockback_resistance)
+	elif is_instance_valid(target):
+		var away := target.global_position.direction_to(global_position)
+		if away.length_squared() > 0.001:
+			last_hit_dir = away
+	hit_flash_timer = 0.13
+	hit_recoil_timer = 0.16
+	impact_squash_timer = 0.16
 	var killed := health <= 0
 	if archetype == Archetype.STAGE_BOSS:
 		if not killed and not boss_phase_two and health <= int(max_health / 2):
@@ -558,8 +569,6 @@ func take_damage(amount: int, knockback: Vector2 = Vector2.ZERO, source_tag: Str
 		remove_from_group("stage_boss")
 		queue_free()
 	else:
-		hit_flash_timer = 0.13
-		hit_recoil_timer = 0.14
 		queue_redraw()
 
 
@@ -603,16 +612,18 @@ func _draw() -> void:
 
 	var sx := visual_scale
 	var sy := visual_scale
-	if hit_recoil_timer > 0.0:
-		var t := hit_recoil_timer / 0.14
-		sx *= 1.0 + 0.18 * t
-		sy *= 1.0 - 0.14 * t
+	var recoil_offset := Vector2.ZERO
+	if impact_squash_timer > 0.0:
+		var t := impact_squash_timer / 0.16
+		sx *= 1.0 + 0.25 * t
+		sy *= 1.0 - 0.19 * t
+		recoil_offset = last_hit_dir * (3.6 * t)
 
 	# Ground shadow tailored to collider footprint
 	var shadow_w := visual_scale * (1.42 if orient_collider_to_motion else (1.22 if collider_kind.begins_with("rect") else 0.96))
 	draw_set_transform(Vector2(0, 13.0 * visual_scale), 0.0, Vector2(shadow_w, visual_scale * 0.42))
 	draw_circle(Vector2.ZERO, 12.5, Color(0.02, 0.03, 0.06, 0.48))
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(sx, sy))
+	draw_set_transform(recoil_offset, 0.0, Vector2(sx, sy))
 
 	var flash := hit_flash_timer > 0.0
 	match archetype:

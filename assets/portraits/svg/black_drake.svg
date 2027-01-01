@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+  <defs>
+    <linearGradient id="wing" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#451316"/>
+      <stop offset="55%" stop-color="#21090c"/>
+      <stop offset="100%" stop-color="#0e0406"/>
+    </linearGradient>
+    <linearGradient id="obs" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#57474d"/>
+      <stop offset="45%" stop-color="#291f24"/>
+      <stop offset="100%" stop-color="#110b0e"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#ffe7a6"/>
+      <stop offset="48%" stop-color="#d4a34a"/>
+      <stop offset="100%" stop-color="#6e4116"/>
+    </linearGradient>
+    <linearGradient id="lava" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff7b8"/>
+      <stop offset="38%" stop-color="#ff8a24"/>
+      <stop offset="100%" stop-color="#c41a10"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Dragon-Wing Battle Mantle -->
+  <path d="M248,288 L32,154 L74,348 L20,472 L112,524 L64,800 L536,800 L488,524 L580,472 L526,348 L568,154 L352,288 Z"
+        fill="url(#wing)" stroke="#120507" stroke-width="3.8" stroke-linejoin="round"/>
+  <path d="M74,348 L218,366 M526,348 L382,366 M112,524 L228,476 M488,524 L372,476"
+        stroke="#ff6224" stroke-width="2.8" opacity="0.65"/>
+
+  <!-- Volcanic Dragon-Cleaver Greatsword Behind Shoulder -->
+  <g stroke="#120709" stroke-width="3.5" stroke-linejoin="round">
+    <polygon points="502,34 554,56 388,446 344,426" fill="url(#obs)"/>
+    <path d="M524,52 L368,426" stroke="url(#lava)" stroke-width="5.5"/>
+  </g>
+
+  <!-- Swept-Back Great Dragon Horns -->
+  <g stroke="#140907" stroke-width="3.5" stroke-linejoin="round">
+    <path d="M246,164 C188,132 128,84 98,18 C116,96 160,164 230,202 Z" fill="url(#gold)"/>
+    <path d="M354,164 C412,132 472,84 502,18 C484,96 440,164 370,202 Z" fill="url(#gold)"/>
+    <polygon points="234,206 146,166 218,238" fill="url(#obs)"/>
+    <polygon points="366,206 454,166 382,238" fill="url(#obs)"/>
+  </g>
+
+  <!-- Obsidian Dragon-Scale Plate Torso & Molten Core -->
+  <path d="M162,342 L438,342 L464,614 L418,800 L182,800 L136,614 Z" fill="url(#obs)" stroke="#0d0608" stroke-width="3.8"/>
+  <path d="M222,280 L378,280 L406,358 L300,396 L194,358 Z" fill="url(#obs)" stroke="url(#gold)" stroke-width="3"/>
+  <path d="M186,364 L414,364 L394,568 L300,628 L206,568 Z" fill="url(#obs)" stroke="url(#gold)" stroke-width="3.4"/>
+  <!-- Glowing Dragon Heart & Magma Veins -->
+  <polygon points="300,394 338,470 300,558 262,470" fill="url(#lava)" stroke="#290906" stroke-width="3"/>
+  <path d="M262,470 L212,430 M266,496 L218,530 M338,470 L388,430 M334,496 L382,530 M300,558 L300,618"
+        fill="none" stroke="url(#lava)" stroke-width="4.5" stroke-linecap="round"/>
+
+  <!-- Faulds & Tassets -->
+  <polygon points="250,600 350,600 370,800 230,800" fill="#2e0e11" stroke="url(#gold)" stroke-width="3"/>
+  <polygon points="300,620 326,698 300,782 274,698" fill="url(#lava)" opacity="0.86"/>
+  <path d="M180,566 L250,604 L218,764 L144,714 Z" fill="url(#obs)" stroke="url(#gold)" stroke-width="3"/>
+  <path d="M420,566 L350,604 L382,764 L456,714 Z" fill="url(#obs)" stroke="url(#gold)" stroke-width="3"/>
+
+  <!-- Dragon-Fang Shoulder Pauldrons -->
+  <g stroke="#120709" stroke-width="3.5" stroke-linejoin="round">
+    <path d="M214,334 C142,310 92,346 58,414 L142,456 L222,402 Z" fill="url(#obs)"/>
+    <polygon points="146,324 60,254 104,358" fill="url(#gold)"/>
+    <path d="M96,384 L178,374" stroke="url(#lava)" stroke-width="4.2"/>
+    <path d="M386,334 C458,310 508,346 542,414 L458,456 L378,402 Z" fill="url(#obs)"/>
+    <polygon points="454,324 540,254 496,358" fill="url(#gold)"/>
+    <path d="M504,384 L422,374" stroke="url(#lava)" stroke-width="4.2"/>
+  </g>
+
+  <!-- Fearsome Draconic Warlord Battle-Helm (Berserker Dragon Visor!) -->
+  <g stroke="#120709" stroke-width="3.4" stroke-linejoin="round">
+    <path d="M228,154 L372,154 L368,252 L300,322 L232,252 Z" fill="url(#obs)"/>
+    <!-- Glowing Molten Visor Slits -->
+    <polygon points="240,198 300,218 360,198 350,234 300,246 250,234" fill="#120405"/>
+    <polygon points="250,208 290,222 282,232 254,221" fill="url(#lava)" stroke="none"/>
+    <polygon points="350,208 310,222 318,232 346,221" fill="url(#lava)" stroke="none"/>
+    <!-- Jagged Dragon-Jaw Grill & Brow Crest -->
+    <polygon points="244,248 274,268 300,252 326,268 356,248 338,296 300,322 262,296" fill="url(#obs)" stroke="url(#gold)" stroke-width="2.4"/>
+    <line x1="276" y1="270" x2="276" y2="302" stroke="url(#lava)" stroke-width="3"/>
+    <line x1="300" y1="262" x2="300" y2="312" stroke="url(#lava)" stroke-width="3.5"/>
+    <line x1="324" y1="270" x2="324" y2="302" stroke="url(#lava)" stroke-width="3"/>
+    <polygon points="232,162 300,190 368,162 358,138 300,162 242,138" fill="url(#gold)"/>
+    <polygon points="300,118 318,162 300,192 282,162" fill="url(#lava)"/>
+  </g>
+</svg>

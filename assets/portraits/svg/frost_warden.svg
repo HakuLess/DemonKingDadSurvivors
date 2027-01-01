@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" width="600" height="800">
+  <defs>
+    <linearGradient id="cape" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e3c63"/>
+      <stop offset="50%" stop-color="#10233d"/>
+      <stop offset="100%" stop-color="#07101f"/>
+    </linearGradient>
+    <linearGradient id="armor" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#effaff"/>
+      <stop offset="28%" stop-color="#9bd0f0"/>
+      <stop offset="65%" stop-color="#43749e"/>
+      <stop offset="100%" stop-color="#1a334f"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5d80a6"/>
+      <stop offset="50%" stop-color="#2c4563"/>
+      <stop offset="100%" stop-color="#132033"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#a6f4ff"/>
+      <stop offset="80%" stop-color="#35a7de"/>
+      <stop offset="100%" stop-color="#165382"/>
+    </linearGradient>
+    <linearGradient id="hair" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f2f9ff"/>
+      <stop offset="65%" stop-color="#b2cde6"/>
+      <stop offset="100%" stop-color="#607e9c"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Floating Frost Crest Spires -->
+  <g stroke="#0d2036" stroke-width="2.5" stroke-linejoin="round">
+    <polygon points="300,32 322,178 278,178" fill="url(#ice)"/>
+    <polygon points="186,78 256,214 218,232" fill="url(#ice)" opacity="0.9"/>
+    <polygon points="414,78 382,232 344,214" fill="url(#ice)" opacity="0.9"/>
+    <polygon points="112,158 214,264 186,292" fill="url(#ice)" opacity="0.78"/>
+    <polygon points="488,158 414,292 386,264" fill="url(#ice)" opacity="0.78"/>
+  </g>
+
+  <!-- Engraved Glacial Halberd -->
+  <g stroke="#0c1c2e" stroke-width="3" stroke-linejoin="round">
+    <line x1="118" y1="74" x2="232" y2="795" stroke="#1e3a57" stroke-width="15"/>
+    <line x1="118" y1="74" x2="232" y2="795" stroke="#a6ebff" stroke-width="3"/>
+    <polygon points="94,14 146,120 120,152 88,122" fill="url(#ice)"/>
+    <polygon points="62,88 116,116 96,174 52,132" fill="url(#armor)"/>
+    <polygon points="168,74 132,110 148,162 184,116" fill="url(#armor)"/>
+  </g>
+
+  <!-- Royal Winter War Cloak -->
+  <path d="M132,326 C78,458 56,628 42,800 L558,800 C542,624 520,456 468,326 Z"
+        fill="url(#cape)" stroke="#091424" stroke-width="3.5"/>
+  <path d="M158,348 C114,492 98,648 86,800 M442,348 C486,492 502,648 514,800"
+        fill="none" stroke="#78cef5" stroke-width="2.5" opacity="0.5"/>
+
+  <!-- Cascading Silver-White Hair Under Frost Helm -->
+  <path d="M206,204 C174,282 156,368 140,444 C176,418 198,390 214,352 C216,392 208,426 194,458 C236,428 254,380 262,334 L338,334 C346,380 364,428 406,458 C392,426 384,392 386,352 C402,390 424,418 460,444 C444,368 426,282 394,204 Z"
+        fill="url(#hair)" stroke="#182c42" stroke-width="2.6"/>
+
+  <!-- Layered Glacial Plate Armor Torso -->
+  <path d="M170,338 L430,338 L452,600 L404,800 L196,800 L148,600 Z" fill="url(#steel)" stroke="#0b1726" stroke-width="3.5"/>
+  <path d="M226,278 L374,278 L398,354 L300,388 L202,354 Z" fill="url(#armor)" stroke="#0e2036" stroke-width="3"/>
+  <path d="M192,362 C242,342 358,342 408,362 L388,546 L300,606 L212,546 Z" fill="url(#armor)" stroke="#0e2036" stroke-width="3.5"/>
+  <!-- Filigree Ribs & Frost Core -->
+  <path d="M208,406 L272,448 M214,452 L270,486 M392,406 L328,448 M386,452 L330,486" stroke="#e4f9ff" stroke-width="3" stroke-linecap="round"/>
+  <polygon points="300,378 338,464 300,564 262,464" fill="#132d4a" stroke="#b8f2ff" stroke-width="2.5"/>
+  <polygon points="300,404 322,464 300,530 278,464" fill="url(#ice)"/>
+
+  <!-- Tassets & Tabard -->
+  <polygon points="252,584 348,584 368,800 232,800" fill="#122842" stroke="#8fd8ff" stroke-width="2.8"/>
+  <polygon points="300,606 324,682 300,774 276,682" fill="url(#ice)" opacity="0.86"/>
+  <path d="M188,554 L252,586 L222,744 L152,700 Z" fill="url(#armor)" stroke="#0e2036" stroke-width="3"/>
+  <path d="M412,554 L348,586 L378,744 L448,700 Z" fill="url(#armor)" stroke="#0e2036" stroke-width="3"/>
+
+  <!-- Multi-Tier Frost Crystal Pauldrons -->
+  <g stroke="#0d1e30" stroke-width="3.2" stroke-linejoin="round">
+    <path d="M216,332 C152,314 102,346 72,404 L142,444 L220,398 Z" fill="url(#armor)"/>
+    <polygon points="152,326 66,266 104,358" fill="url(#ice)"/>
+    <polygon points="114,356 38,332 84,400" fill="url(#ice)"/>
+    <path d="M384,332 C448,314 498,346 528,404 L458,444 L380,398 Z" fill="url(#armor)"/>
+    <polygon points="448,326 534,266 496,358" fill="url(#ice)"/>
+    <polygon points="486,356 562,332 516,400" fill="url(#ice)"/>
+  </g>
+
+  <!-- Regal Valkyrie/Ice-Commander Sculpted Battle Helm & Glowing Visor (No cartoon lines!) -->
+  <g stroke="#0c1d30" stroke-width="3.2" stroke-linejoin="round">
+    <!-- Full Sculpted Silver Knight Mask with Cheek Guards & Shadowed Eye Slit -->
+    <path d="M234,158 C252,120 348,120 366,158 L364,248 L300,314 L236,248 Z" fill="url(#armor)"/>
+    <!-- Deep Visor Recess -->
+    <polygon points="244,202 300,216 356,202 348,232 300,242 252,232" fill="#091524"/>
+    <!-- Fierce Glowing Cyan Visor Eyes -->
+    <polygon points="254,212 290,220 284,229 258,223" fill="#b8fbff" stroke="none"/>
+    <polygon points="346,212 310,220 316,229 342,223" fill="#b8fbff" stroke="none"/>
+    <!-- Center Nasal Ridge & Faceplate Bevels -->
+    <polygon points="300,186 310,242 300,308 290,242" fill="url(#ice)"/>
+    <line x1="256" y1="256" x2="286" y2="284" stroke="#2c4e73" stroke-width="2.5"/>
+    <line x1="344" y1="256" x2="314" y2="284" stroke="#2c4e73" stroke-width="2.5"/>
+    <!-- Five-Pointed Frost King Crown -->
+    <polygon points="300,66 320,168 300,192 280,168" fill="url(#ice)"/>
+    <polygon points="250,96 278,172 258,186 240,158" fill="url(#ice)"/>
+    <polygon points="350,96 360,158 342,186 322,172" fill="url(#ice)"/>
+    <polygon points="214,138 244,182 228,204" fill="url(#armor)"/>
+    <polygon points="386,138 372,204 356,182" fill="url(#armor)"/>
+  </g>
+
+  <!-- Gauntlet Gripping Halberd -->
+  <g stroke="#0c1c2e" stroke-width="3.2" stroke-linejoin="round">
+    <path d="M116,432 L176,418 L216,536 L162,562 Z" fill="url(#steel)"/>
+    <path d="M162,512 L226,496 L234,552 L174,568 Z" fill="url(#armor)"/>
+  </g>
+</svg>

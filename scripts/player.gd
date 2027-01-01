@@ -93,10 +93,14 @@ var minion_count: int = 0
 var shadow_minions: Array[Dictionary] = []
 
 var skill_levels: Dictionary = {}
+var current_year: int = 1
 var aim_direction: Vector2 = Vector2.RIGHT
 var facing_x: float = 1.0
 var walk_phase: float = 0.0
+var idle_breath_phase: float = 0.0
 var sword_swing_timer: float = 0.0
+var swing_side: float = 1.0
+var cloak_lag: Vector2 = Vector2.ZERO
 
 
 func _ready() -> void:
@@ -122,6 +126,7 @@ func _physics_process(delta: float) -> void:
 	storm_effect_timer = maxf(storm_effect_timer - delta, 0.0)
 	sword_swing_timer = maxf(sword_swing_timer - delta, 0.0)
 	lian_phase += delta * 2.4
+	idle_breath_phase += delta * 2.8
 
 	if regen_interval > 0.0 and health > 0 and health < max_health:
 		regen_timer += delta
@@ -142,6 +147,8 @@ func _physics_process(delta: float) -> void:
 		walk_phase += delta * 11.0
 
 	velocity = direction * move_speed * terrain_speed_factor
+	var target_lag := (-velocity * 0.036).limit_length(11.5)
+	cloak_lag = cloak_lag.lerp(target_lag, minf(delta * 10.5, 1.0))
 	move_and_slide()
 	global_position.x = clampf(global_position.x, -920.0, 920.0)
 	global_position.y = clampf(global_position.y, -620.0, 620.0)
@@ -231,9 +238,21 @@ func reset_for_run(meta_mods: Dictionary = {}) -> void:
 	aim_direction = Vector2.RIGHT
 	facing_x = 1.0
 	walk_phase = 0.0
+	idle_breath_phase = 0.0
 	sword_swing_timer = 0.0
+	swing_side = 1.0
+	cloak_lag = Vector2.ZERO
 	health_changed.emit(health, max_health)
 	queue_redraw()
+
+
+func set_stage_year(year_num: int) -> void:
+	current_year = maxi(year_num, 1)
+	queue_redraw()
+
+
+func get_companion_visual_mode() -> String:
+	return "spirit_ward" if current_year >= 5 else "baby_swaddle"
 
 
 func _scaled_damage(raw_dmg: int) -> int:
@@ -361,7 +380,8 @@ func _try_auto_attack() -> void:
 	aim_direction = global_position.direction_to(target.global_position)
 	if absf(aim_direction.x) > 0.1:
 		facing_x = signf(aim_direction.x)
-	sword_swing_timer = 0.22
+	swing_side = -swing_side
+	sword_swing_timer = 0.24
 	var projectile := PROJECTILE_SCENE.instantiate() as PrototypeProjectile
 	get_parent().add_child(projectile)
 	var kind := "void_anmie" if void_blade_active else "anmie"
@@ -653,72 +673,240 @@ func _draw() -> void:
 		draw_circle(local_m + Vector2(-2.6, -1.0), 1.4, Color("ff3b6b"))
 		draw_circle(local_m + Vector2(2.6, -1.0), 1.4, Color("ff3b6b"))
 
-	# 5. Protagonist Baichi + Baby Bread + Magic Sword Anmie
+	# 5. Protagonist Baichi (46x54 Action-RPG Tactician) + Year-Aware Little Bread + Dynamic Anmie Slash
 	var flash := invulnerability_timer > 0.0 and int(invulnerability_timer * 20.0) % 2 == 0
-	var bob := sin(walk_phase) * 1.4 if velocity.length_squared() > 4.0 else 0.0
+	var moving := velocity.length_squared() > 9.0
+	var bob := sin(walk_phase * 2.0) * 1.6 if moving else sin(idle_breath_phase) * 0.7
 
-	draw_set_transform(Vector2(0, 14), 0.0, Vector2(1.0, 0.45))
-	draw_circle(Vector2.ZERO, 14.0, Color(0.03, 0.04, 0.07, 0.52))
+	# Elliptical ground shadow + High-Hell demonic aura under feet
+	draw_set_transform(Vector2(0, 19.0), 0.0, Vector2(1.0, 0.44))
+	draw_circle(Vector2.ZERO, 16.5, Color(0.02, 0.03, 0.06, 0.56))
+	if void_blade_active or minion_count > 0:
+		var aura_col := Color(0.95, 0.18, 0.44, 0.24) if void_blade_active else Color(0.62, 0.34, 1.0, 0.22)
+		draw_arc(Vector2.ZERO, 21.0 + sin(idle_breath_phase * 1.8) * 1.8, 0.0, TAU, 32, aura_col, 2.8, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-	var cloak_color := Color("f6e4ff") if flash else (Color("171326") if minion_count > 0 else Color("1d2231"))
-	var cloak_trim := Color("ffffff") if flash else (Color("8d5cff") if minion_count > 0 else Color("343d56"))
-	var flare := clampf(-velocity.x * 0.02, -4.0, 4.0)
+	var cloak_dark := Color.WHITE if flash else (Color("151024") if minion_count > 0 else Color("171d2c"))
+	var cloak_mid := Color.WHITE if flash else (Color("211938") if minion_count > 0 else Color("232c40"))
+	var cloak_edge := Color.WHITE if flash else (Color("9b6bff") if minion_count > 0 else Color("465473"))
+	var scarf_col := Color.WHITE if flash else Color("b82943")
+	var skin_col := Color.WHITE if flash else Color("f0dcd0")
+	var hair_col := Color.WHITE if flash else Color("121622")
+	var hair_hi := Color.WHITE if flash else Color("35435e")
+
+	# Back Layer: 3-ribbon velocity-trailing ragged dark cloak
+	var sway_x := cloak_lag.x + sin(idle_breath_phase * 1.3) * 1.4 - facing_x * 2.2
+	var sway_y := clampf(cloak_lag.y * 0.45, -3.5, 4.5)
 	draw_colored_polygon(
-		PackedVector2Array([Vector2(-8, -3 + bob), Vector2(8, -3 + bob), Vector2(13 + flare, 13 + bob), Vector2(3 + flare, 11 + bob), Vector2(-2 + flare, 14 + bob), Vector2(-13 + flare, 12 + bob)]),
-		cloak_color
+		PackedVector2Array([
+			Vector2(-9.5, -5.0 + bob),
+			Vector2(9.5, -5.0 + bob),
+			Vector2(15.5 + sway_x * 0.85, 14.5 + bob + sway_y),
+			Vector2(9.0 + sway_x, 11.5 + bob + sway_y),
+			Vector2(5.0 + sway_x * 1.1, 17.5 + bob + sway_y),
+			Vector2(0.0 + sway_x * 1.15, 13.0 + bob + sway_y),
+			Vector2(-5.5 + sway_x * 1.1, 18.0 + bob + sway_y),
+			Vector2(-10.0 + sway_x, 12.0 + bob + sway_y),
+			Vector2(-16.0 + sway_x * 0.9, 15.5 + bob + sway_y),
+		]),
+		cloak_dark
 	)
-	draw_line(Vector2(-8, -2 + bob), Vector2(-12 + flare, 12 + bob), cloak_trim, 1.6)
-	draw_line(Vector2(8, -2 + bob), Vector2(12 + flare, 13 + bob), cloak_trim, 1.6)
+	draw_polyline(
+		PackedVector2Array([
+			Vector2(-9.5, -4.5 + bob),
+			Vector2(-15.8 + sway_x * 0.9, 15.2 + bob + sway_y),
+			Vector2(-5.5 + sway_x * 1.1, 17.8 + bob + sway_y),
+			Vector2(0.0 + sway_x * 1.15, 13.0 + bob + sway_y),
+			Vector2(5.0 + sway_x * 1.1, 17.3 + bob + sway_y),
+			Vector2(15.2 + sway_x * 0.85, 14.3 + bob + sway_y),
+			Vector2(9.5, -4.5 + bob),
+		]),
+		cloak_edge,
+		1.5,
+		true
+	)
 
-	var baby_pos := Vector2(-8.5 * facing_x, -3.5 + bob * 0.8)
-	draw_circle(baby_pos + Vector2(0, 3.5), 5.8, Color("f3e7d3"))
-	draw_circle(baby_pos, 4.6, Color("ffe5d4"))
-	draw_arc(baby_pos + Vector2(0, -0.8), 4.8, PI * 0.92, TAU * 1.04, 12, Color("f59ab5"), 3.2, true)
-	draw_circle(baby_pos + Vector2(-1.4, 0.4), 1.0, Color("49d17d"))
-	draw_circle(baby_pos + Vector2(1.4, 0.4), 1.0, Color("49d17d"))
+	# Articulated striding legs & strapped combat boots
+	var stride := sin(walk_phase) * 5.2 if moving else 0.0
+	var lift_l := maxf(0.0, -cos(walk_phase)) * 2.4 if moving else 0.0
+	var lift_r := maxf(0.0, cos(walk_phase)) * 2.4 if moving else 0.0
+	var boot_col := Color.WHITE if flash else Color("2a232b")
+	var strap_col := Color.WHITE if flash else Color("755d4e")
+	var hip_l := Vector2(-4.2, 8.0 + bob)
+	var hip_r := Vector2(4.2, 8.0 + bob)
+	var foot_l := Vector2(-4.8 - stride, 18.2 - lift_l)
+	var foot_r := Vector2(4.8 + stride, 18.2 - lift_r)
+	draw_line(hip_l, foot_l, Color("141824") if not flash else Color.WHITE, 4.2)
+	draw_line(hip_r, foot_r, Color("141824") if not flash else Color.WHITE, 4.2)
+	draw_rect(Rect2(foot_l + Vector2(-2.8, -3.2), Vector2(6.2, 4.2)), boot_col, true)
+	draw_rect(Rect2(foot_r + Vector2(-2.6, -3.2), Vector2(6.2, 4.2)), boot_col, true)
+	draw_line(foot_l + Vector2(-2.4, -2.2), foot_l + Vector2(2.6, -2.2), strap_col, 1.4)
+	draw_line(foot_r + Vector2(-2.2, -2.2), foot_r + Vector2(2.8, -2.2), strap_col, 1.4)
 
-	draw_circle(Vector2(0, -6.5 + bob), 7.8, Color("f0ded0") if not flash else Color.WHITE)
-	draw_line(Vector2(-7.5, -1.5 + bob), Vector2(7.5, -1.5 + bob), Color("3c2330"), 3.0)
-
-	var hair_col := Color("141722")
-	draw_arc(Vector2(0, -8.2 + bob), 8.2, PI * 0.88, TAU * 1.06, 16, hair_col, 4.8, true)
+	# Fitted dark combat tunic, diagonal chest strap & belt buckle
 	draw_colored_polygon(
-		PackedVector2Array([Vector2(-7.5, -10 + bob), Vector2(-3.5, -4.5 + bob), Vector2(-0.5, -9.5 + bob), Vector2(3.0, -4.8 + bob), Vector2(7.5, -10 + bob), Vector2(0, -15.5 + bob)]),
+		PackedVector2Array([
+			Vector2(-8.2, -5.5 + bob),
+			Vector2(8.2, -5.5 + bob),
+			Vector2(7.2, 9.5 + bob),
+			Vector2(-7.2, 9.5 + bob),
+		]),
+		cloak_mid
+	)
+	draw_line(Vector2(-6.8, -4.8 + bob), Vector2(5.8, 7.6 + bob), strap_col, 2.0)
+	draw_line(Vector2(-7.2, 7.8 + bob), Vector2(7.2, 7.8 + bob), Color("3d312c") if not flash else Color.WHITE, 2.4)
+	draw_rect(Rect2(Vector2(-1.8, 6.6 + bob), Vector2(3.6, 2.4)), Color("d4b06a") if not flash else Color.WHITE, true)
+
+	# Fifth Hell: Demonic black-armor shoulder pauldrons
+	if minion_count > 0:
+		for s_dir in [-1.0, 1.0]:
+			draw_colored_polygon(
+				PackedVector2Array([
+					Vector2(s_dir * 6.5, -6.2 + bob),
+					Vector2(s_dir * 14.5, -9.2 + bob),
+					Vector2(s_dir * 12.2, -1.5 + bob),
+				]),
+				Color("2a163d") if not flash else Color.WHITE
+			)
+			draw_line(Vector2(s_dir * 6.5, -6.2 + bob), Vector2(s_dir * 14.5, -9.2 + bob), Color("b17aff"), 1.6)
+
+	# Year-Aware Little Bread Companion:
+	# Years 1..4 -> Baby Bread in warm fur-trimmed swaddle on Baichi's back
+	# Years 5..18 -> Teen Bread's Creation-Staff emerald spirit ward floating beside Baichi
+	if current_year < 5:
+		var baby_pos := Vector2(-9.6 * facing_x, -4.8 + bob * 0.82)
+		draw_line(Vector2(-6.0 * facing_x, -4.5 + bob), Vector2(4.5 * facing_x, 4.0 + bob), Color("d9ccb8") if not flash else Color.WHITE, 1.8)
+		draw_circle(baby_pos + Vector2(0, 4.2), 6.6, Color("f2e4ce") if not flash else Color.WHITE)
+		draw_arc(baby_pos + Vector2(0, 2.2), 6.4, PI * 0.85, TAU * 1.05, 14, Color("fff7eb"), 2.4, true)
+		draw_circle(baby_pos, 5.0, Color("ffe5d6") if not flash else Color.WHITE)
+		draw_arc(baby_pos + Vector2(0, -0.8), 5.2, PI * 0.90, TAU * 1.06, 14, Color("f698b6"), 3.4, true)
+		draw_arc(baby_pos + Vector2(1.2, -6.4), 2.8, PI * 0.5, PI * 1.65, 8, Color("f698b6"), 1.6, true)
+		draw_circle(baby_pos + Vector2(-1.6, 0.4), 1.15, Color("3ed47e"))
+		draw_circle(baby_pos + Vector2(1.6, 0.4), 1.15, Color("3ed47e"))
+	else:
+		var wisp_bob := sin(idle_breath_phase * 2.1) * 3.0
+		var wisp_pos := Vector2(-15.5 * facing_x + cloak_lag.x * 0.35, -13.5 + wisp_bob)
+		var tail_end := wisp_pos + Vector2(cloak_lag.x * 0.9 - facing_x * 6.0, 9.0 + cloak_lag.y * 0.4)
+		draw_line(wisp_pos + Vector2(-2.0, 2.0), tail_end, Color(0.98, 0.64, 0.78, 0.68), 2.2)
+		draw_line(wisp_pos + Vector2(2.0, 2.0), tail_end + Vector2(3.5, 2.0), Color(0.32, 0.92, 0.64, 0.58), 1.8)
+		draw_circle(wisp_pos, 7.6, Color(0.26, 0.90, 0.58, 0.18))
+		draw_arc(wisp_pos, 6.8, idle_breath_phase, idle_breath_phase + 4.4, 18, Color(1.0, 0.86, 0.54, 0.75), 1.5, true)
+		draw_colored_polygon(
+			PackedVector2Array([
+				wisp_pos + Vector2(0, -5.8),
+				wisp_pos + Vector2(4.4, 0),
+				wisp_pos + Vector2(0, 5.8),
+				wisp_pos + Vector2(-4.4, 0),
+			]),
+			Color("42e88e")
+		)
+		draw_circle(wisp_pos, 2.0, Color("eafff3"))
+
+	# Flowing crimson scarf & high collar
+	var scarf_tail := Vector2(-11.0 * facing_x + sway_x * 0.95, 3.5 + bob + sway_y * 0.6)
+	draw_line(Vector2(-3.5 * facing_x, -4.2 + bob), scarf_tail, scarf_col.darkened(0.14), 3.2)
+	draw_line(Vector2(-2.0 * facing_x, -3.5 + bob), scarf_tail + Vector2(-2.5 * facing_x, 3.5), scarf_col, 2.2)
+	draw_line(Vector2(-7.8, -4.6 + bob), Vector2(7.8, -4.6 + bob), scarf_col, 3.6)
+
+	# Youthful sharp face & layered spiky raven-black hair
+	draw_colored_polygon(
+		PackedVector2Array([
+			Vector2(-7.6, -15.5 + bob),
+			Vector2(7.6, -15.5 + bob),
+			Vector2(7.0, -7.8 + bob),
+			Vector2(0.0, -4.6 + bob),
+			Vector2(-7.0, -7.8 + bob),
+		]),
+		skin_col
+	)
+	draw_colored_polygon(
+		PackedVector2Array([
+			Vector2(-9.6, -11.5 + bob),
+			Vector2(-8.8, -19.2 + bob),
+			Vector2(-3.0, -22.6 + bob),
+			Vector2(3.2, -22.6 + bob),
+			Vector2(9.0, -19.0 + bob),
+			Vector2(9.8, -11.2 + bob),
+			Vector2(7.4, -7.2 + bob),
+			Vector2(6.4, -12.6 + bob),
+			Vector2(3.2, -8.8 + bob),
+			Vector2(0.4, -13.2 + bob),
+			Vector2(-2.6, -8.6 + bob),
+			Vector2(-6.2, -12.6 + bob),
+			Vector2(-7.6, -7.2 + bob),
+		]),
 		hair_col
 	)
+	draw_arc(Vector2(0, -15.8 + bob), 6.8, PI * 1.12, PI * 1.86, 12, hair_hi, 1.6, true)
 
-	var eye_shift := facing_x * 1.1
-	draw_line(Vector2(-4.2 + eye_shift, -5.2 + bob), Vector2(-1.6 + eye_shift, -5.0 + bob), Color("233047"), 1.8)
+	# Crisp eyes + Fourth-Hell Crimson Nebula Eye trail
+	var eye_shift := facing_x * 1.3
+	draw_line(Vector2(-4.6 + eye_shift, -9.8 + bob), Vector2(-1.7 + eye_shift, -9.5 + bob), Color("26364f"), 1.9)
 	if nebula_eye_level > 0:
-		# Fourth Hell: Nebula Right Eye glowing crimson-magenta
-		draw_circle(Vector2(2.9 + eye_shift, -5.1 + bob), 2.3, Color("ff2e6e"))
-		draw_circle(Vector2(2.9 + eye_shift, -5.1 + bob), 1.0, Color("ffb8ff"))
+		var neb_pos := Vector2(3.1 + eye_shift, -9.7 + bob)
+		if moving:
+			draw_line(neb_pos, neb_pos + cloak_lag * 0.85, Color(1.0, 0.20, 0.48, 0.62), 2.2)
+		draw_circle(neb_pos, 2.7, Color("ff2466"))
+		draw_circle(neb_pos, 1.15, Color("ffd4ff"))
 	else:
-		draw_line(Vector2(1.6 + eye_shift, -5.0 + bob), Vector2(4.2 + eye_shift, -5.2 + bob), Color("233047"), 1.8)
+		draw_line(Vector2(1.7 + eye_shift, -9.5 + bob), Vector2(4.6 + eye_shift, -9.8 + bob), Color("26364f"), 1.9)
 
-	var swing_offset := sin((1.0 - sword_swing_timer / 0.22) * PI) * 0.85 if sword_swing_timer > 0.0 else 0.0
-	var sword_angle := aim_direction.angle() + swing_offset
+	# Chained sword-arm + Magic Sword Anmie + Alternating Crescent Slash Arc
+	var swing_p := clampf(1.0 - sword_swing_timer / 0.24, 0.0, 1.0) if sword_swing_timer > 0.0 else 1.0
+	var swing_arc_offset := 0.0
+	if sword_swing_timer > 0.0:
+		swing_arc_offset = swing_side * lerpf(-1.18, 1.02, ease(swing_p, 0.42))
+	var sword_angle := aim_direction.angle() + swing_arc_offset
 	var sword_dir := Vector2.from_angle(sword_angle)
 	var sword_n := sword_dir.orthogonal()
-	var hilt_base := Vector2(8.5 * facing_x, 1.5 + bob)
-	var guard_pos := hilt_base + sword_dir * 5.0
-	var blade_len := 26.0 if void_blade_active else 22.0
+	var shoulder_pos := Vector2(6.5 * facing_x, -2.2 + bob)
+	var hilt_base := shoulder_pos + sword_dir * 4.8
+	var guard_pos := hilt_base + sword_dir * 5.2
+	var blade_len := 32.0 if void_blade_active else 26.5
 	var blade_tip := guard_pos + sword_dir * blade_len
-	draw_line(hilt_base - sword_dir * 3.0, guard_pos, Color("3c3244"), 2.8)
-	draw_colored_polygon(PackedVector2Array([blade_tip, guard_pos + sword_n * 4.0, guard_pos - sword_n * 4.0]), Color("13131c"))
-	draw_line(blade_tip, guard_pos + sword_n * 4.0, Color("ff2e6e") if void_blade_active else Color("eb3652"), 1.8)
-	draw_line(guard_pos - sword_n * 6.0, guard_pos + sword_n * 6.0, Color("b99156"), 2.4)
-	draw_circle(guard_pos, 2.6, Color("ff2948"))
+
+	# Dynamic Anmie crescent slash wake during swing
+	if sword_swing_timer > 0.0:
+		var slash_a := (1.0 - swing_p) * 0.92
+		var base_ang := aim_direction.angle()
+		var a_start := base_ang - 1.15
+		var a_end := base_ang + 1.05
+		var arc_r := blade_len + 7.5
+		var outer_col := Color(0.72, 0.10, 0.42, slash_a * 0.55) if void_blade_active else Color(0.14, 0.04, 0.09, slash_a * 0.72)
+		var mid_col := Color(1.0, 0.22, 0.56, slash_a * 0.92) if void_blade_active else Color(0.95, 0.20, 0.34, slash_a * 0.90)
+		draw_arc(shoulder_pos, arc_r, a_start, a_end, 22, outer_col, 9.5, true)
+		draw_arc(shoulder_pos, arc_r + 1.5, a_start + 0.12, a_end - 0.12, 20, mid_col, 4.4, true)
+		draw_arc(shoulder_pos, arc_r + 2.5, a_start + 0.32, a_end - 0.32, 16, Color(1.0, 0.88, 0.93, slash_a * 0.88), 1.8, true)
+
+	# Chained forearm & Anmie obsidian blood-eye greatsword
+	draw_line(shoulder_pos, hilt_base, Color("262b3d") if not flash else Color.WHITE, 3.6)
+	draw_line(shoulder_pos + sword_n * 1.6, guard_pos - sword_n * 1.8, Color("8d97ab"), 1.3)
+	draw_line(hilt_base - sword_dir * 3.2, guard_pos, Color("3c3244"), 3.0)
+	draw_colored_polygon(
+		PackedVector2Array([
+			blade_tip,
+			guard_pos + sword_dir * (blade_len * 0.70) + sword_n * 5.0,
+			guard_pos + sword_n * 4.4,
+			guard_pos - sword_n * 4.4,
+			guard_pos + sword_dir * (blade_len * 0.70) - sword_n * 5.0,
+		]),
+		Color("12111a") if not flash else Color.WHITE
+	)
+	var vein_col := Color("ff2e6e") if void_blade_active else Color("f03250")
+	draw_line(guard_pos, blade_tip, vein_col, 2.0)
+	draw_line(blade_tip, guard_pos + sword_dir * (blade_len * 0.70) + sword_n * 5.0, Color(1.0, 0.72, 0.80, 0.75), 1.2)
+	draw_line(guard_pos - sword_n * 7.0, guard_pos + sword_n * 7.0, Color("c49a58"), 2.8)
+	draw_circle(guard_pos, 3.1, Color("ff2247"))
+	draw_line(guard_pos - sword_dir * 1.6, guard_pos + sword_dir * 1.6, Color("14040a"), 1.2)
 
 	# 6. Under-foot World-Space Health Bar + Hurt Decay Chunk
 	if controls_enabled or health < max_health:
 		if hurt_flash_timer > 0.0:
 			var ring_a := clampf(hurt_flash_timer / 0.28, 0.0, 1.0)
 			draw_arc(Vector2.ZERO, 20.0 + (1.0 - ring_a) * 10.0, 0.0, TAU, 32, Color(1.0, 0.22, 0.36, ring_a * 0.78), 2.6, true)
-		var bar_w := 42.0
+		var bar_w := 44.0
 		var bar_h := 5.2
-		var bar_pos := Vector2(-bar_w * 0.5, 21.0)
+		var bar_pos := Vector2(-bar_w * 0.5, 25.5)
 		var hp_ratio := clampf(float(health) / float(maxi(max_health, 1)), 0.0, 1.0)
 		draw_rect(Rect2(bar_pos - Vector2(1, 1), Vector2(bar_w + 2, bar_h + 2)), Color(0.05, 0.06, 0.10, 0.92), true)
 		if hp_trail_ratio > hp_ratio:
