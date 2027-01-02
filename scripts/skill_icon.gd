@@ -48,6 +48,14 @@ func _draw() -> void:
 			_draw_guardian_icon(Vector2.ZERO)
 		"snow_step":
 			_draw_snow_step_icon(Vector2.ZERO)
+		"evo_eclipse":
+			_draw_evo_eclipse_icon(Vector2.ZERO)
+		"evo_blood_web":
+			_draw_evo_blood_web_icon(Vector2.ZERO)
+		"evo_black_tempest":
+			_draw_evo_black_tempest_icon(Vector2.ZERO)
+		"dash_step":
+			_draw_snow_step_icon(Vector2.ZERO)
 		_:
 			_draw_anmie_icon(Vector2.ZERO)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -217,3 +225,47 @@ func _draw_snow_step_icon(c: Vector2) -> void:
 		PackedVector2Array([c + Vector2(0, -13), c + Vector2(9, -13), c + Vector2(8, 3), c + Vector2(19, 8), c + Vector2(18, 14), c + Vector2(-2, 14)]),
 		Color("d8f8ff")
 	)
+
+
+func _draw_evo_eclipse_icon(c: Vector2) -> void:
+	# 双途奥义·虚无噬月（月之扉 × 星云右眼）
+	draw_circle(c, 19.0, Color(0.55, 0.08, 0.28, 0.35))
+	draw_arc(c + Vector2(-2, 0), 18.5, -1.55, 1.55, 28, Color("ff3b78"), 5.2, true)
+	draw_arc(c + Vector2(2, 0), 14.5, -1.35, 1.35, 22, Color("ffd46b"), 2.2, true)
+	draw_circle(c + Vector2(-1, 0), 7.2, Color("14051a"))
+	draw_arc(c + Vector2(-1, 0), 7.5, 0.0, TAU, 24, Color("e65cff"), 1.8, true)
+	draw_circle(c + Vector2(-1, 0), 2.4, Color("ffd8ff"))
+
+
+func _draw_evo_blood_web_icon(c: Vector2) -> void:
+	# 双途奥义·血狱剑网（第四剑·恋 × 第二剑·虫鸣）
+	draw_circle(c, 18.0, Color(0.68, 0.12, 0.36, 0.28))
+	for i in range(6):
+		var a := TAU * float(i) / 6.0
+		var p1 := c + Vector2.from_angle(a) * 19.5
+		var p2 := c + Vector2.from_angle(a + 2.1) * 19.5
+		draw_line(p1, p2, Color("ff529a"), 2.0)
+		var bpos := c + Vector2.from_angle(a + 0.5) * 14.0
+		var tan_v := Vector2.from_angle(a + 0.5 + PI * 0.5)
+		var nrm_v := tan_v.orthogonal()
+		draw_colored_polygon(
+			PackedVector2Array([bpos + tan_v * 8.5, bpos - tan_v * 4.5 + nrm_v * 2.4, bpos - tan_v * 4.5 - nrm_v * 2.4]),
+			Color("ffe69c")
+		)
+	draw_circle(c, 4.2, Color("ff2e63"))
+
+
+func _draw_evo_black_tempest_icon(c: Vector2) -> void:
+	# 双途奥义·黑岚断界（第三剑·夏岚 × 第五剑·落叶）
+	draw_circle(c, 18.5, Color(0.24, 0.08, 0.34, 0.42))
+	for i in range(4):
+		var a := TAU * float(i) / 4.0 + 0.3
+		draw_arc(c, 15.0, a, a + 1.15, 16, Color("ff4f88"), 3.2, true)
+		var lpos := c + Vector2.from_angle(a + 0.6) * 17.5
+		var ldir := Vector2.from_angle(a + 1.2)
+		var ln := ldir.orthogonal()
+		draw_colored_polygon(
+			PackedVector2Array([lpos + ldir * 6.5, lpos + ln * 2.6, lpos - ldir * 5.0, lpos - ln * 2.6]),
+			Color("c8ff88")
+		)
+	draw_circle(c, 4.5, Color("ffd86b"))

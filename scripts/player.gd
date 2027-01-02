@@ -5,8 +5,18 @@ signal health_changed(current: int, maximum: int)
 signal damage_taken(amount: int, current: int, maximum: int)
 signal storm_triggered(world_position: Vector2, radius: float, hit_count: int)
 signal leaf_intercepted_orb(world_position: Vector2)
+signal sword_fired(kind: String)
+signal dash_executed(world_position: Vector2, direction: Vector2)
+signal perfect_dodge_triggered(world_position: Vector2, hit_count: int)
+signal evolution_awakened(evo_id: String)
+signal eclipse_blast_requested(world_position: Vector2, blast_damage: int)
 
 const PROJECTILE_SCENE: PackedScene = preload("res://scenes/projectile.tscn")
+
+const DASH_DURATION: float = 0.16
+const DASH_SPEED: float = 830.0
+const DASH_BASE_COOLDOWN: float = 2.45
+const DASH_INVULN_DURATION: float = 0.28
 
 const BASE_MOVE_SPEED: float = 248.0
 const BASE_ATTACK_RANGE: float = 445.0
@@ -92,6 +102,20 @@ var nebula_curse_timer: float = 0.0
 var minion_count: int = 0
 var shadow_minions: Array[Dictionary] = []
 
+# Active Snow-Step Dash & Perfect-Dodge Counter ("刹那见切")
+var dash_timer: float = 0.0
+var dash_cooldown_timer: float = 0.0
+var dash_direction: Vector2 = Vector2.RIGHT
+var perfect_dodge_checked: bool = false
+var perfect_dodge_count: int = 0
+var dash_ghosts: Array[Dictionary] = []
+var speed_boost_timer: float = 0.0
+
+# Dual-Track Synergy Evolutions (六剑 × 暗灭 双途共鸣奥义)
+var evo_eclipse_active: bool = false
+var evo_blood_web_active: bool = false
+var evo_black_tempest_active: bool = false
+
 var skill_levels: Dictionary = {}
 var current_year: int = 1
 var aim_direction: Vector2 = Vector2.RIGHT
@@ -125,8 +149,19 @@ func _physics_process(delta: float) -> void:
 	storm_skill_timer = maxf(storm_skill_timer - delta, 0.0)
 	storm_effect_timer = maxf(storm_effect_timer - delta, 0.0)
 	sword_swing_timer = maxf(sword_swing_timer - delta, 0.0)
-	lian_phase += delta * 2.4
+	dash_cooldown_timer = maxf(dash_cooldown_timer - delta, 0.0)
+	speed_boost_timer = maxf(speed_boost_timer - delta, 0.0)
+	lian_phase += delta * (4.8 if evo_blood_web_active else 2.4)
 	idle_breath_phase += delta * 2.8
+
+	if not dash_ghosts.is_empty():
+		var next_gh: Array[Dictionary] = []
+		for gh in dash_ghosts:
+			var gt := float(gh["timer"]) - delta
+			if gt > 0.0:
+				gh["timer"] = gt
+				next_gh.append(gh)
+		dash_ghosts = next_gh
 
 	if regen_interval > 0.0 and health > 0 and health < max_health:
 		regen_timer += delta
@@ -141,13 +176,26 @@ func _physics_process(delta: float) -> void:
 	if direction.length_squared() > 1.0:
 		direction = direction.normalized()
 
-	if absf(direction.x) > 0.05:
-		facing_x = signf(direction.x)
-	if direction.length_squared() > 0.01:
-		walk_phase += delta * 11.0
+	if dash_timer > 0.0:
+		dash_timer = maxf(dash_timer - delta, 0.0)
+		velocity = dash_direction * DASH_SPEED
+		if dash_ghosts.is_empty() or Vector2(dash_ghosts[dash_ghosts.size() - 1]["pos"]).distance_squared_to(global_position) >= 24.0 * 24.0:
+			dash_ghosts.append({
+				"pos": global_position,
+				"facing": facing_x,
+				"timer": 0.22,
+				"duration": 0.22,
+			})
+		_check_perfect_dodge()
+	else:
+		if absf(direction.x) > 0.05:
+			facing_x = signf(direction.x)
+		if direction.length_squared() > 0.01:
+			walk_phase += delta * 11.0
+		var boost_mult := 1.24 if speed_boost_timer > 0.0 else 1.0
+		velocity = direction * move_speed * terrain_speed_factor * boost_mult
 
-	velocity = direction * move_speed * terrain_speed_factor
-	var target_lag := (-velocity * 0.036).limit_length(11.5)
+	var target_lag := (-velocity * 0.036).limit_length(13.5)
 	cloak_lag = cloak_lag.lerp(target_lag, minf(delta * 10.5, 1.0))
 	move_and_slide()
 	global_position.x = clampf(global_position.x, -920.0, 920.0)
@@ -221,6 +269,18 @@ func reset_for_run(meta_mods: Dictionary = {}) -> void:
 	minion_count = int(meta_mods.get("minion_count", 0))
 	_rebuild_shadow_minions()
 
+	dash_timer = 0.0
+	dash_cooldown_timer = 0.0
+	dash_direction = Vector2.RIGHT
+	perfect_dodge_checked = false
+	perfect_dodge_count = 0
+	dash_ghosts.clear()
+	speed_boost_timer = 0.0
+
+	evo_eclipse_active = false
+	evo_blood_web_active = false
+	evo_black_tempest_active = false
+
 	skill_levels = {
 		"anmie_damage": 1,
 		"jian_shang": 0,
@@ -234,6 +294,9 @@ func reset_for_run(meta_mods: Dictionary = {}) -> void:
 		"hell_minion": minion_count,
 		"guardian_bread": 0,
 		"snow_step": 0,
+		"evo_eclipse": 0,
+		"evo_blood_web": 0,
+		"evo_black_tempest": 0,
 	}
 	aim_direction = Vector2.RIGHT
 	facing_x = 1.0
@@ -340,7 +403,156 @@ func apply_upgrade(upgrade_id: String) -> void:
 			health_changed.emit(health, max_health)
 		"snow_step", "faster_move":
 			move_speed *= 1.13
+		"evo_eclipse":
+			evo_eclipse_active = true
+			moon_gate_level = maxi(moon_gate_level, 2)
+			nebula_eye_level = maxi(nebula_eye_level, 2)
+			moon_gate_timer = 0.15
+			evolution_awakened.emit("evo_eclipse")
+		"evo_blood_web":
+			evo_blood_web_active = true
+			lian_level = maxi(lian_level, 2)
+			chongming_blade_count = maxi(chongming_blade_count, 5)
+			chongming_spin_speed += 2.2
+			lian_radius = maxf(lian_radius, 178.0)
+			evolution_awakened.emit("evo_blood_web")
+		"evo_black_tempest":
+			evo_black_tempest_active = true
+			luoye_level = maxi(luoye_level, 2)
+			storm_skill_range += 28.0
+			storm_skill_timer = 0.12
+			evolution_awakened.emit("evo_black_tempest")
 	queue_redraw()
+
+
+func get_dash_max_cooldown() -> float:
+	return maxf(DASH_BASE_COOLDOWN * cooldown_mult * pow(0.90, float(get_skill_level("snow_step"))), 1.05)
+
+
+func try_dash(override_dir: Vector2 = Vector2.ZERO) -> bool:
+	if not controls_enabled or dash_cooldown_timer > 0.0 or dash_timer > 0.0 or health <= 0:
+		return false
+	var dir := override_dir
+	if dir.length_squared() < 0.01:
+		dir = move_override
+	if dir.length_squared() < 0.01:
+		dir.x = float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
+		dir.y = float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
+	if dir.length_squared() < 0.01:
+		dir = aim_direction if aim_direction.length_squared() > 0.01 else Vector2(facing_x, 0.0)
+	dash_direction = dir.normalized()
+	if absf(dash_direction.x) > 0.08:
+		facing_x = signf(dash_direction.x)
+	dash_timer = DASH_DURATION
+	dash_cooldown_timer = get_dash_max_cooldown()
+	invulnerability_timer = maxf(invulnerability_timer, DASH_INVULN_DURATION)
+	perfect_dodge_checked = false
+	dash_ghosts.append({
+		"pos": global_position,
+		"facing": facing_x,
+		"timer": 0.24,
+		"duration": 0.24,
+	})
+	dash_executed.emit(global_position, dash_direction)
+	_check_perfect_dodge()
+	queue_redraw()
+	return true
+
+
+func _check_perfect_dodge() -> void:
+	if perfect_dodge_checked:
+		return
+	var triggered := false
+	for orb in get_tree().get_nodes_in_group("enemy_projectiles"):
+		if not is_instance_valid(orb):
+			continue
+		var onode := orb as Node2D
+		if onode != null and global_position.distance_squared_to(onode.global_position) <= 58.0 * 58.0:
+			triggered = true
+			break
+	if not triggered:
+		for candidate in get_tree().get_nodes_in_group("enemies"):
+			if not is_instance_valid(candidate):
+				continue
+			var enemy := candidate as Node2D
+			if enemy == null:
+				continue
+			var d2 := global_position.distance_squared_to(enemy.global_position)
+			var threatening := bool(enemy.get("is_dashing")) or float(enemy.get("dash_windup_timer")) > 0.0 or float(enemy.get("cast_windup_timer")) > 0.0
+			var thresh := 76.0 if threatening else 46.0
+			if d2 <= thresh * thresh:
+				triggered = true
+				break
+	if not triggered:
+		return
+
+	perfect_dodge_checked = true
+	perfect_dodge_count += 1
+	dash_cooldown_timer *= 0.48
+	invulnerability_timer = maxf(invulnerability_timer, 0.42)
+	sword_swing_timer = 0.24
+	swing_side = -swing_side
+
+	# Slice nearby hostile projectiles & unleash crimson counter-ring
+	var clear_sq := 108.0 * 108.0
+	for orb in get_tree().get_nodes_in_group("enemy_projectiles"):
+		if not is_instance_valid(orb):
+			continue
+		var onode := orb as Node2D
+		if onode != null and global_position.distance_squared_to(onode.global_position) <= clear_sq:
+			leaf_intercepted_orb.emit(onode.global_position)
+			onode.remove_from_group("enemy_projectiles")
+			onode.queue_free()
+
+	var counter_dmg := _scaled_damage(projectile_damage * 2 + 4)
+	var hit_cnt := 0
+	var counter_sq := 142.0 * 142.0
+	for candidate in get_tree().get_nodes_in_group("enemies"):
+		if not is_instance_valid(candidate):
+			continue
+		var enemy := candidate as Node2D
+		if enemy == null or global_position.distance_squared_to(enemy.global_position) > counter_sq:
+			continue
+		var push := global_position.direction_to(enemy.global_position)
+		if push.length_squared() < 0.001:
+			push = dash_direction
+		enemy.call("take_damage", counter_dmg, push * 260.0 * knockback_mult, "perfect_dodge")
+		hit_cnt += 1
+
+	perfect_dodge_triggered.emit(global_position, hit_cnt)
+
+
+func is_evolution_unlocked(evo_id: String) -> bool:
+	match evo_id:
+		"evo_eclipse":
+			return evo_eclipse_active
+		"evo_blood_web":
+			return evo_blood_web_active
+		"evo_black_tempest":
+			return evo_black_tempest_active
+	return false
+
+
+func can_unlock_evolution(evo_id: String) -> bool:
+	if is_evolution_unlocked(evo_id):
+		return false
+	match evo_id:
+		"evo_eclipse":
+			return moon_gate_level >= 2 and nebula_eye_level >= 2
+		"evo_blood_web":
+			return lian_level >= 2 and get_skill_level("chongming") >= 2
+		"evo_black_tempest":
+			var storm_sum := get_skill_level("storm_wider") + get_skill_level("storm_stronger")
+			return storm_sum >= 3 and luoye_level >= 2
+	return false
+
+
+func get_ready_evolutions() -> Array[String]:
+	var ready_list: Array[String] = []
+	for eid in ["evo_eclipse", "evo_blood_web", "evo_black_tempest"]:
+		if can_unlock_evolution(eid):
+			ready_list.append(eid)
+	return ready_list
 
 
 func _rebuild_shadow_minions() -> void:
@@ -394,6 +606,7 @@ func _try_auto_attack() -> void:
 		kind,
 		155.0 * knockback_mult
 	)
+	sword_fired.emit(kind)
 	attack_timer = attack_cooldown
 
 
@@ -428,8 +641,11 @@ func _process_chongming(delta: float) -> void:
 		for blade_world in blades:
 			if blade_world.distance_squared_to(enemy.global_position) <= hit_sq:
 				var push_dir := global_position.direction_to(enemy.global_position)
-				enemy.call("take_damage", dmg, push_dir * 95.0 * knockback_mult, "chongming")
-				chongming_hit_cooldowns[id] = CHONGMING_TICK_COOLDOWN
+				var hit_dmg := dmg
+				if evo_blood_web_active and float(enemy.get("entangle_timer")) > 0.0:
+					hit_dmg += _scaled_damage(3)
+				enemy.call("take_damage", hit_dmg, push_dir * 95.0 * knockback_mult, "chongming")
+				chongming_hit_cooldowns[id] = CHONGMING_TICK_COOLDOWN * (0.68 if evo_blood_web_active else 1.0)
 				break
 
 
@@ -446,7 +662,7 @@ func _try_summer_storm() -> void:
 	if storm_skill_timer > 0.0:
 		return
 	var hit_count := 0
-	var dmg := _scaled_damage(storm_skill_damage)
+	var dmg := _scaled_damage(storm_skill_damage + (4 if evo_black_tempest_active else 0))
 	for candidate in get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(candidate):
 			continue
@@ -465,6 +681,28 @@ func _try_summer_storm() -> void:
 
 	if hit_count <= 0:
 		return
+	if evo_black_tempest_active:
+		var wipe_sq := (storm_skill_range + 55.0) * (storm_skill_range + 55.0)
+		for orb in get_tree().get_nodes_in_group("enemy_projectiles"):
+			if not is_instance_valid(orb):
+				continue
+			var onode := orb as Node2D
+			if onode != null and global_position.distance_squared_to(onode.global_position) <= wipe_sq:
+				leaf_intercepted_orb.emit(onode.global_position)
+				onode.remove_from_group("enemy_projectiles")
+				onode.queue_free()
+		if get_parent() != null:
+			var enemies := get_tree().get_nodes_in_group("enemies")
+			for i in range(6):
+				var leaf := PROJECTILE_SCENE.instantiate() as PrototypeProjectile
+				get_parent().add_child(leaf)
+				var ang := TAU * float(i) / 6.0 + walk_phase * 0.25
+				var tgt: Node2D = enemies[i % enemies.size()] as Node2D if not enemies.is_empty() else null
+				if tgt != null:
+					leaf.configure(global_position + Vector2.from_angle(ang) * 16.0, tgt, _scaled_damage(projectile_damage + 4), 3, 730.0, "black_leaf", 165.0)
+				else:
+					leaf.configure_directional(global_position, Vector2.from_angle(ang), _scaled_damage(projectile_damage + 4), 3, 730.0, "black_leaf", 165.0)
+
 	storm_skill_timer = storm_skill_cooldown
 	storm_effect_timer = STORM_EFFECT_DURATION
 	storm_triggered.emit(global_position, storm_skill_range, hit_count)
@@ -473,12 +711,12 @@ func _try_summer_storm() -> void:
 func _process_lian_domain(delta: float) -> void:
 	if lian_level <= 0:
 		return
-	var slow_factor := clampf(0.62 - float(lian_level - 1) * 0.06, 0.42, 0.62)
+	var slow_factor := clampf(0.62 - float(lian_level - 1) * 0.06 - (0.10 if evo_blood_web_active else 0.0), 0.34, 0.62)
 	lian_tick_timer -= delta
 	var deal_tick := lian_tick_timer <= 0.0
 	if deal_tick:
-		lian_tick_timer = 0.56 * cooldown_mult
-	var tick_dmg := _scaled_damage(1 + int(lian_level / 2))
+		lian_tick_timer = (0.34 if evo_blood_web_active else 0.56) * cooldown_mult
+	var tick_dmg := _scaled_damage(1 + int(lian_level / 2) + (2 if evo_blood_web_active else 0))
 	for candidate in get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(candidate):
 			continue
@@ -553,15 +791,24 @@ func _process_moon_gate(delta: float) -> void:
 	moon_gate_timer -= delta
 	if moon_gate_timer > 0.0:
 		return
-	var target := _find_nearest_enemy(attack_range + 80.0)
+	var target := _find_nearest_enemy(attack_range + 100.0)
 	if target == null or get_parent() == null:
 		return
 	var dir := global_position.direction_to(target.global_position)
 	var arc := PROJECTILE_SCENE.instantiate() as PrototypeProjectile
 	get_parent().add_child(arc)
-	var dmg := _scaled_damage(4 + moon_gate_level * 3)
-	arc.configure_directional(global_position + dir * 18.0, dir, dmg, 99, 440.0, "moon_gate", 265.0 * knockback_mult)
-	moon_gate_timer = maxf(5.5 * cooldown_mult - float(moon_gate_level - 1) * 0.45, 2.6)
+	var kind := "eclipse_gate" if evo_eclipse_active else "moon_gate"
+	var raw_d := (8 + moon_gate_level * 4 + nebula_eye_level * 2) if evo_eclipse_active else (4 + moon_gate_level * 3)
+	var dmg := _scaled_damage(raw_d)
+	arc.configure_directional(global_position + dir * 18.0, dir, dmg, 99, 430.0 if evo_eclipse_active else 440.0, kind, 285.0 * knockback_mult)
+	if evo_eclipse_active:
+		arc.eclipse_detonated.connect(_on_projectile_eclipse_detonated)
+	sword_fired.emit(kind)
+	moon_gate_timer = maxf((4.6 if evo_eclipse_active else 5.5) * cooldown_mult - float(moon_gate_level - 1) * 0.45, 2.2)
+
+
+func _on_projectile_eclipse_detonated(world_pos: Vector2, blast_dmg: int) -> void:
+	eclipse_blast_requested.emit(world_pos, blast_dmg)
 
 
 func _process_nebula_eye(delta: float) -> void:
@@ -625,44 +872,74 @@ func _process_shadow_minions(delta: float) -> void:
 
 
 func _draw() -> void:
-	# 0. Fourth Sword: Lian entangling sword-thread domain
+	# -1. Snow-Step Dash Afterimage Ghosts
+	for gh in dash_ghosts:
+		var g_local := Vector2(gh["pos"]) - global_position
+		var ga := clampf(float(gh["timer"]) / float(gh["duration"]), 0.0, 1.0) * 0.48
+		var gf := float(gh["facing"])
+		draw_colored_polygon(
+			PackedVector2Array([
+				g_local + Vector2(-9.0, -16.0),
+				g_local + Vector2(9.0, -16.0),
+				g_local + Vector2(14.0 - gf * 3.0, 16.0),
+				g_local + Vector2(-14.0 - gf * 3.0, 16.0),
+			]),
+			Color(0.32, 0.72, 1.0, ga)
+		)
+		draw_line(g_local + Vector2(-6.0, -4.5), g_local + Vector2(-16.0 * gf, 4.0), Color(1.0, 0.24, 0.46, ga * 1.15), 3.0)
+
+	# 0. Fourth Sword: Lian entangling sword-thread domain (evolves into Blood-Hell Saw Web)
 	if lian_level > 0:
-		draw_circle(Vector2.ZERO, lian_radius, Color(0.76, 0.28, 0.68, 0.06))
-		draw_arc(Vector2.ZERO, lian_radius, 0.0, TAU, 64, Color(0.94, 0.52, 0.86, 0.28), 1.6, true)
-		for i in range(6):
-			var a1 := lian_phase + TAU * float(i) / 6.0
-			var a2 := a1 + 2.25
-			draw_line(Vector2.from_angle(a1) * lian_radius, Vector2.from_angle(a2) * lian_radius, Color(0.92, 0.48, 0.86, 0.16), 1.2)
+		var web_fill := Color(0.88, 0.14, 0.42, 0.10) if evo_blood_web_active else Color(0.76, 0.28, 0.68, 0.06)
+		var web_rim := Color(1.0, 0.30, 0.56, 0.48) if evo_blood_web_active else Color(0.94, 0.52, 0.86, 0.28)
+		draw_circle(Vector2.ZERO, lian_radius, web_fill)
+		draw_arc(Vector2.ZERO, lian_radius, 0.0, TAU, 64, web_rim, 2.4 if evo_blood_web_active else 1.6, true)
+		var strand_cnt := 10 if evo_blood_web_active else 6
+		for i in range(strand_cnt):
+			var a1 := lian_phase + TAU * float(i) / float(strand_cnt)
+			var a2 := a1 + (2.55 if evo_blood_web_active else 2.25)
+			draw_line(Vector2.from_angle(a1) * lian_radius, Vector2.from_angle(a2) * lian_radius, Color(web_rim.r, web_rim.g, web_rim.b, 0.28 if evo_blood_web_active else 0.16), 1.6 if evo_blood_web_active else 1.2)
 
 	# 1. Summer Storm readiness boundary
 	if controls_enabled and storm_skill_timer <= 0.0:
-		draw_arc(Vector2.ZERO, storm_skill_range, 0.0, TAU, 60, Color(0.54, 0.84, 1.0, 0.14), 1.5, true)
+		var ready_col := Color(1.0, 0.34, 0.62, 0.20) if evo_black_tempest_active else Color(0.54, 0.84, 1.0, 0.14)
+		draw_arc(Vector2.ZERO, storm_skill_range, 0.0, TAU, 60, ready_col, 1.6, true)
 
-	# 2. Third Sword: Summer Storm cyclone burst
+	# 2. Third Sword: Summer Storm cyclone burst (evolves into Black-Tempest Realm)
 	if storm_effect_timer > 0.0:
 		var progress := clampf(1.0 - storm_effect_timer / STORM_EFFECT_DURATION, 0.0, 1.0)
 		var radius := lerpf(28.0, storm_skill_range, ease(progress, 0.38))
 		var alpha := 1.0 - progress * 0.72
-		draw_circle(Vector2.ZERO, radius, Color(0.42, 0.78, 1.0, (1.0 - progress) * 0.20))
-		draw_arc(Vector2.ZERO, radius, 0.0, TAU, 60, Color(0.75, 0.94, 1.0, alpha), 3.8, true)
-		draw_arc(Vector2.ZERO, maxf(radius * 0.68, 22.0), 0.0, TAU, 48, Color(0.38, 0.78, 1.0, alpha * 0.75), 2.4, true)
-		for slash_index in range(10):
-			var spin := TAU * float(slash_index) / 10.0 + progress * 1.35
-			draw_arc(Vector2.ZERO, lerpf(24.0, radius * 0.94, float(slash_index % 3) * 0.32 + 0.34), spin, spin + 0.75, 12, Color(0.88, 0.97, 1.0, alpha), 2.6, true)
+		var core_c := Color(0.88, 0.16, 0.48, (1.0 - progress) * 0.26) if evo_black_tempest_active else Color(0.42, 0.78, 1.0, (1.0 - progress) * 0.20)
+		var rim_c := Color(1.0, 0.34, 0.64, alpha) if evo_black_tempest_active else Color(0.75, 0.94, 1.0, alpha)
+		var sub_c := Color(0.72, 0.98, 0.52, alpha * 0.85) if evo_black_tempest_active else Color(0.38, 0.78, 1.0, alpha * 0.75)
+		draw_circle(Vector2.ZERO, radius, core_c)
+		draw_arc(Vector2.ZERO, radius, 0.0, TAU, 60, rim_c, 4.2, true)
+		draw_arc(Vector2.ZERO, maxf(radius * 0.68, 22.0), 0.0, TAU, 48, sub_c, 2.6, true)
+		for slash_index in range(12 if evo_black_tempest_active else 10):
+			var spin := TAU * float(slash_index) / (12.0 if evo_black_tempest_active else 10.0) + progress * 1.55
+			draw_arc(Vector2.ZERO, lerpf(24.0, radius * 0.94, float(slash_index % 3) * 0.32 + 0.34), spin, spin + 0.82, 12, rim_c.lightened(0.25), 2.8, true)
 
 	# 3. Second Sword: Chongming orbiting phantom rapiers
 	if chongming_blade_count > 0:
 		var pulse := sin(chongming_angle * 2.0) * 6.0
 		var r := CHONGMING_ORBIT_RADIUS + pulse
-		draw_arc(Vector2.ZERO, r, 0.0, TAU, 48, Color(0.45, 0.95, 0.85, 0.14), 1.2, true)
+		var ring_c := Color(1.0, 0.34, 0.58, 0.28) if evo_blood_web_active else Color(0.45, 0.95, 0.85, 0.14)
+		draw_arc(Vector2.ZERO, r, 0.0, TAU, 48, ring_c, 1.6, true)
 		for i in range(chongming_blade_count):
 			var a := chongming_angle + TAU * float(i) / float(chongming_blade_count)
 			var pos := Vector2.from_angle(a) * r
 			var tangent := Vector2.from_angle(a + PI * 0.5)
 			var normal := tangent.orthogonal()
-			draw_arc(Vector2.ZERO, r, a - 0.52, a, 10, Color(0.46, 0.96, 0.86, 0.48), 3.0, true)
-			draw_colored_polygon(PackedVector2Array([pos + tangent * 13.0, pos - tangent * 7.0 + normal * 3.0, pos - tangent * 7.0 - normal * 3.0]), Color("a6fff0"))
-			draw_line(pos - tangent * 7.0, pos - tangent * 12.0, Color("3bc9b0"), 2.0)
+			if evo_blood_web_active:
+				var next_a := chongming_angle + TAU * float((i + 1) % chongming_blade_count) / float(chongming_blade_count)
+				draw_line(pos, Vector2.from_angle(next_a) * r, Color(1.0, 0.28, 0.56, 0.45), 1.6)
+				draw_line(pos, Vector2.from_angle(a + 0.45) * lian_radius, Color(1.0, 0.38, 0.68, 0.32), 1.3)
+			var wake_c := Color(1.0, 0.38, 0.64, 0.68) if evo_blood_web_active else Color(0.46, 0.96, 0.86, 0.48)
+			var blade_c := Color("ffe29a") if evo_blood_web_active else Color("a6fff0")
+			draw_arc(Vector2.ZERO, r, a - 0.58, a, 10, wake_c, 3.4, true)
+			draw_colored_polygon(PackedVector2Array([pos + tangent * 14.0, pos - tangent * 7.0 + normal * 3.4, pos - tangent * 7.0 - normal * 3.4]), blade_c)
+			draw_line(pos - tangent * 7.0, pos - tangent * 12.0, Color("ff3b6b") if evo_blood_web_active else Color("3bc9b0"), 2.0)
 
 	# 4. Fifth Hell: Shadow Thralls (drawn in player's local space)
 	for m in shadow_minions:
@@ -917,3 +1194,10 @@ func _draw() -> void:
 		elif hp_ratio <= 0.62:
 			hp_col = Color("ffb84d")
 		draw_rect(Rect2(bar_pos, Vector2(bar_w * hp_ratio, bar_h)), hp_col, true)
+		# Under-foot Snow-Step Dash Cooldown Indicator
+		var dash_max := get_dash_max_cooldown()
+		var dash_ratio := clampf(1.0 - dash_cooldown_timer / maxf(dash_max, 0.1), 0.0, 1.0)
+		var dbar_pos := Vector2(-bar_w * 0.5, 32.5)
+		draw_rect(Rect2(dbar_pos - Vector2(1, 0.5), Vector2(bar_w + 2, 3.6)), Color(0.04, 0.06, 0.11, 0.86), true)
+		var d_col := Color("7ef6ff") if dash_ratio >= 0.999 else Color("3b8cb8")
+		draw_rect(Rect2(dbar_pos, Vector2(bar_w * dash_ratio, 2.6)), d_col, true)

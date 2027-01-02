@@ -1,6 +1,8 @@
 extends Area2D
 class_name PrototypeProjectile
 
+signal eclipse_detonated(world_position: Vector2, blast_damage: int)
+
 const MAX_TRAIL_POINTS: int = 9
 
 var target: Node2D
@@ -12,6 +14,8 @@ var knockback_force: float = 155.0
 var wave_kind: String = "anmie"
 var sweep_radius: float = 0.0
 var time_left: float = 2.2
+var vortex_phase: float = 0.0
+var detonated_once: bool = false
 var hit_targets: Dictionary = {}
 var trail_points: Array[Vector2] = []
 
@@ -41,6 +45,9 @@ func configure(
 	if wave_kind == "moon_gate":
 		sweep_radius = 48.0
 		time_left = 1.65
+	elif wave_kind == "eclipse_gate":
+		sweep_radius = 68.0
+		time_left = 1.55
 	elif wave_kind == "void_anmie":
 		sweep_radius = 28.0
 	if is_instance_valid(target_node):
@@ -69,21 +76,37 @@ func configure_directional(
 	speed = bolt_speed
 	wave_kind = kind
 	knockback_force = kb_force
-	sweep_radius = 52.0 if wave_kind == "moon_gate" else 26.0
-	time_left = 1.75
+	if wave_kind == "eclipse_gate":
+		sweep_radius = 68.0
+		time_left = 1.45
+	elif wave_kind == "moon_gate":
+		sweep_radius = 52.0
+		time_left = 1.75
+	else:
+		sweep_radius = 26.0
+		time_left = 1.75
 	rotation = travel_direction.angle()
 	trail_points.clear()
 	trail_points.append(start_position)
 
 
+func _trigger_eclipse_singularity() -> void:
+	if detonated_once or wave_kind != "eclipse_gate":
+		return
+	detonated_once = true
+	eclipse_detonated.emit(global_position, maxi(int(round(float(damage) * 0.85)), 6))
+
+
 func _physics_process(delta: float) -> void:
+	vortex_phase += delta * 9.0
 	time_left -= delta
 	if time_left <= 0.0:
+		_trigger_eclipse_singularity()
 		queue_free()
 		return
-	if is_instance_valid(target) and hit_targets.is_empty() and wave_kind != "moon_gate":
+	if is_instance_valid(target) and hit_targets.is_empty() and wave_kind != "moon_gate" and wave_kind != "eclipse_gate":
 		var desired := global_position.direction_to(target.global_position)
-		var turn_rate := 14.0 if wave_kind == "falling_leaf" else 10.0
+		var turn_rate := 16.0 if (wave_kind == "falling_leaf" or wave_kind == "black_leaf") else 10.0
 		if desired.length_squared() > 0.001:
 			travel_direction = travel_direction.slerp(desired, minf(delta * turn_rate, 1.0)).normalized()
 	rotation = travel_direction.angle()
@@ -93,13 +116,32 @@ func _physics_process(delta: float) -> void:
 		if trail_points.size() > MAX_TRAIL_POINTS:
 			trail_points.pop_front()
 
+	if wave_kind == "eclipse_gate":
+		_apply_eclipse_gravity_pull(delta)
+
 	if sweep_radius > 0.0:
 		_check_wide_sweep_hits()
 
-	if absf(global_position.x) > 980.0 or absf(global_position.y) > 680.0:
+	if absf(global_position.x) > 960.0 or absf(global_position.y) > 660.0:
+		_trigger_eclipse_singularity()
 		queue_free()
 		return
 	queue_redraw()
+
+
+func _apply_eclipse_gravity_pull(delta: float) -> void:
+	var pull_sq := 152.0 * 152.0
+	for candidate in get_tree().get_nodes_in_group("enemies"):
+		if not is_instance_valid(candidate):
+			continue
+		var enemy := candidate as Node2D
+		if enemy == null:
+			continue
+		var d2 := global_position.distance_squared_to(enemy.global_position)
+		if d2 <= pull_sq and d2 > 64.0:
+			var kb_res := float(enemy.get("knockback_resistance")) if enemy.get("knockback_resistance") != null else 0.0
+			var pull_spd := 190.0 * (1.0 - kb_res * 0.65)
+			enemy.global_position = enemy.global_position.move_toward(global_position, pull_spd * delta)
 
 
 func _check_wide_sweep_hits() -> void:
@@ -134,7 +176,7 @@ func _on_body_entered(body: Node2D) -> void:
 	if body.is_in_group("terrain_pillars"):
 		if body.has_method("on_sword_hit"):
 			body.call("on_sword_hit", global_position, wave_kind)
-		if wave_kind != "moon_gate":
+		if wave_kind != "moon_gate" and wave_kind != "eclipse_gate":
 			queue_free()
 		return
 	if body.is_in_group("enemies"):
@@ -147,13 +189,16 @@ func _apply_hit(enemy: Node2D) -> void:
 		return
 	hit_targets[id] = true
 	var tag := "anmie"
-	if wave_kind == "moon_gate":
+	if wave_kind == "moon_gate" or wave_kind == "eclipse_gate":
 		tag = "moon"
-	elif wave_kind == "falling_leaf":
+	elif wave_kind == "falling_leaf" or wave_kind == "black_leaf":
 		tag = "luoye"
+	if wave_kind == "eclipse_gate" and enemy.has_method("apply_nebula_curse"):
+		enemy.call("apply_nebula_curse", 5.5, maxi(int(damage / 2), 5))
 	enemy.call("take_damage", damage, travel_direction * knockback_force, tag)
 	pierce_left -= 1
 	if pierce_left <= 0:
+		_trigger_eclipse_singularity()
 		queue_free()
 
 
@@ -171,11 +216,30 @@ func _draw_ribbon_trail(base_color: Color, max_width: float) -> void:
 
 func _draw() -> void:
 	match wave_kind:
+		"eclipse_gate":
+			_draw_ribbon_trail(Color(0.95, 0.18, 0.52, 0.56), 34.0)
+			draw_circle(Vector2(-10.0, 0.0), 18.0, Color(0.08, 0.02, 0.12, 0.84))
+			draw_arc(Vector2(-10.0, 0.0), 21.0, vortex_phase, vortex_phase + 4.8, 24, Color("e65cff"), 2.4, true)
+			draw_arc(Vector2(-8.0, 0.0), 56.0, -1.25, 1.25, 32, Color(0.18, 0.03, 0.16, 0.78), 16.0, true)
+			draw_arc(Vector2(-5.0, 0.0), 56.0, -1.18, 1.18, 32, Color("ff2e6e"), 7.4, true)
+			draw_arc(Vector2(-2.0, 0.0), 56.0, -0.92, 0.92, 26, Color("ffe082"), 2.8, true)
 		"moon_gate":
 			_draw_ribbon_trail(Color(0.54, 0.84, 1.0, 0.42), 24.0)
 			draw_arc(Vector2(-8.0, 0.0), 42.0, -1.15, 1.15, 28, Color(0.54, 0.82, 1.0, 0.36), 11.0, true)
 			draw_arc(Vector2(-5.0, 0.0), 42.0, -1.10, 1.10, 28, Color("d4eeff"), 5.2, true)
 			draw_arc(Vector2(-3.0, 0.0), 42.0, -0.82, 0.82, 22, Color.WHITE, 2.4, true)
+		"black_leaf":
+			_draw_ribbon_trail(Color(0.95, 0.24, 0.56, 0.68), 7.8)
+			draw_colored_polygon(
+				PackedVector2Array([Vector2(16, 0), Vector2(0, 6.4), Vector2(-13, 0), Vector2(0, -6.4)]),
+				Color("240b24")
+			)
+			draw_polyline(
+				PackedVector2Array([Vector2(16, 0), Vector2(0, 6.4), Vector2(-13, 0), Vector2(0, -6.4), Vector2(16, 0)]),
+				Color("ff4d88"),
+				1.8
+			)
+			draw_line(Vector2(-10, 0), Vector2(14, 0), Color("d6ff92"), 2.0)
 		"falling_leaf":
 			_draw_ribbon_trail(Color(0.68, 0.98, 0.56, 0.62), 6.2)
 			draw_colored_polygon(

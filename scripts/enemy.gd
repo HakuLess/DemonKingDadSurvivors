@@ -576,25 +576,48 @@ func _draw() -> void:
 	if dash_windup_timer > 0.0:
 		var windup_max := CHARGE_WINDUP_DURATION * (0.82 if boss_phase_two else 1.0)
 		var progress := clampf(1.0 - dash_windup_timer / maxf(windup_max, 0.1), 0.0, 1.0)
-		var dash_distance := move_speed * CHARGE_SPEED_MULTIPLIER * CHARGE_DURATION
+		var dash_distance := move_speed * CHARGE_SPEED_MULTIPLIER * CHARGE_DURATION + 24.0
 		var end_point := dash_direction * dash_distance
 		var fill_point := dash_direction * (dash_distance * progress)
 		var side := dash_direction.orthogonal()
-		draw_line(Vector2.ZERO, end_point, Color(1.0, 0.42, 0.22, 0.26), 18.0 * visual_scale)
-		draw_line(Vector2.ZERO, end_point, Color(1.0, 0.74, 0.42, 0.62), 2.4)
-		draw_line(Vector2.ZERO, fill_point, Color(1.0, 0.86, 0.46, 0.94), 5.6)
+		var half_w := 13.5 * visual_scale
+		# Crisp Steam-grade crimson danger telegraph lane + side rails + advancing fill bar
 		draw_colored_polygon(
-			PackedVector2Array([end_point + dash_direction * 10.0, end_point - dash_direction * 8.0 + side * 9.0, end_point - dash_direction * 8.0 - side * 9.0]),
-			Color(1.0, 0.78, 0.36, 0.92)
+			PackedVector2Array([
+				side * half_w,
+				end_point + side * half_w,
+				end_point - side * half_w,
+				-side * half_w,
+			]),
+			Color(0.96, 0.16, 0.28, 0.19)
+		)
+		draw_colored_polygon(
+			PackedVector2Array([
+				side * half_w,
+				fill_point + side * half_w,
+				fill_point - side * half_w,
+				-side * half_w,
+			]),
+			Color(1.0, 0.28, 0.42, 0.34)
+		)
+		draw_line(side * half_w, end_point + side * half_w, Color(1.0, 0.38, 0.50, 0.85), 2.0)
+		draw_line(-side * half_w, end_point - side * half_w, Color(1.0, 0.38, 0.50, 0.85), 2.0)
+		draw_line(Vector2.ZERO, fill_point, Color(1.0, 0.88, 0.54, 0.94), 3.6)
+		draw_colored_polygon(
+			PackedVector2Array([end_point + dash_direction * 13.0, end_point - dash_direction * 8.0 + side * half_w * 0.82, end_point - dash_direction * 8.0 - side * half_w * 0.82]),
+			Color(1.0, 0.38, 0.48, 0.94)
 		)
 	elif is_dashing:
-		draw_line(-dash_direction * 10.0, -dash_direction * 58.0, Color(1.0, 0.66, 0.32, 0.74), 11.0 * visual_scale)
-		draw_line(-dash_direction * 8.0, -dash_direction * 38.0, Color(1.0, 0.94, 0.78, 0.92), 3.8)
+		draw_line(-dash_direction * 10.0, -dash_direction * 62.0, Color(1.0, 0.34, 0.44, 0.76), 12.0 * visual_scale)
+		draw_line(-dash_direction * 8.0, -dash_direction * 40.0, Color(1.0, 0.94, 0.78, 0.94), 4.0)
 
 	if cast_windup_timer > 0.0:
 		var cast_p := clampf(1.0 - cast_windup_timer / CASTER_CAST_WINDUP, 0.0, 1.0)
-		var ring_col := boss_color if archetype == Archetype.STAGE_BOSS else Color(0.76, 0.42, 1.0, 0.88)
-		draw_arc(Vector2.ZERO, (18.0 + cast_p * 8.5) * visual_scale, 0.0, TAU, 36, ring_col, 2.8, true)
+		var ring_col := boss_color if archetype == Archetype.STAGE_BOSS else Color(0.86, 0.42, 1.0, 0.90)
+		var max_r := 26.0 * visual_scale
+		draw_circle(Vector2.ZERO, max_r * cast_p, Color(ring_col.r, ring_col.g, ring_col.b, 0.16))
+		draw_arc(Vector2.ZERO, max_r, 0.0, TAU, 36, Color(ring_col.r, ring_col.g, ring_col.b, 0.65), 2.2, true)
+		draw_arc(Vector2.ZERO, maxf(6.0, max_r * cast_p), 0.0, TAU, 32, Color(1.0, 0.90, 0.74, 0.92), 2.6, true)
 
 	if entangle_timer > 0.0:
 		draw_arc(Vector2.ZERO, 15.5 * visual_scale, anim_phase, anim_phase + 4.5, 18, Color(0.96, 0.54, 0.88, 0.86), 2.2, true)

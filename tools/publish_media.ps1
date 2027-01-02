@@ -1,7 +1,7 @@
 param(
-    [string]$SliceId = "slice-05",
-    [int]$Frames = 990,
-    [string]$VerifyScript = "res://tools/verify_slice_05.gd",
+    [string]$SliceId = "slice-06",
+    [int]$Frames = 1050,
+    [string]$VerifyScript = "res://tools/verify_slice_06.gd",
     [switch]$PublishGhPages
 )
 
@@ -23,8 +23,10 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $RawAvi = Join-Path $ArtifactsDir "$SliceId-raw.avi"
+$TimelineWav = Join-Path $ArtifactsDir "$SliceId-audio.wav"
 $OutMp4 = Join-Path $MediaOutDir "$SliceId.mp4"
 if (Test-Path $RawAvi) { Remove-Item -Force $RawAvi }
+if (Test-Path $TimelineWav) { Remove-Item -Force $TimelineWav }
 
 Write-Host "==> [2/4] Recording deterministic gameplay showcase via Godot Movie Maker ($Frames frames @ 30fps)..."
 & $GodotExe --path $RepoRoot "res://tools/showcase_runner.tscn" --write-movie $RawAvi --fixed-fps 30 --quit-after $Frames
@@ -32,17 +34,22 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $RawAvi)) {
     throw "Godot Movie Maker failed to produce $RawAvi"
 }
 
-Write-Host "==> [3/4] Transcoding to mobile-friendly H.264 MP4..."
-& ffmpeg -y -hide_banner -loglevel error -i $RawAvi -c:v libx264 -preset slow -crf 22 -pix_fmt yuv420p -movflags +faststart -an $OutMp4
+Write-Host "==> [3/4] Transcoding to mobile-friendly H.264 + AAC MP4..."
+if (Test-Path $TimelineWav) {
+    Write-Host "    Muxing frame-accurate procedural audio track ($TimelineWav)..."
+    & ffmpeg -y -hide_banner -loglevel error -i $RawAvi -i $TimelineWav -c:v libx264 -preset slow -crf 22 -pix_fmt yuv420p -c:a aac -b:a 160k -shortest -movflags +faststart $OutMp4
+} else {
+    & ffmpeg -y -hide_banner -loglevel error -i $RawAvi -c:v libx264 -preset slow -crf 22 -pix_fmt yuv420p -movflags +faststart -an $OutMp4
+}
 if ($LASTEXITCODE -ne 0) { throw "ffmpeg MP4 transcode failed" }
 
 $FallbackShots = @(
     @{ Path = (Join-Path $MediaOutDir "$SliceId-gallery.png");   Time = "00:00:01.7" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-dialogue.png");  Time = "00:00:06.9" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-resonance.png"); Time = "00:00:10.7" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-combat.png");    Time = "00:00:14.3" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-boss.png");      Time = "00:00:22.3" },
-    @{ Path = (Join-Path $MediaOutDir "$SliceId-victory.png");   Time = "00:00:28.4" }
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-dodge.png");     Time = "00:00:04.8" },
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-upgrade.png");   Time = "00:00:10.7" },
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-evolution.png"); Time = "00:00:15.8" },
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-dialogue.png");  Time = "00:00:23.6" },
+    @{ Path = (Join-Path $MediaOutDir "$SliceId-boss.png");      Time = "00:00:28.0" }
 )
 foreach ($item in $FallbackShots) {
     if (-not (Test-Path $item.Path)) {

@@ -2,6 +2,7 @@ extends Node2D
 class_name PrototypeExperienceOrb
 
 var amount: int = 1
+var force_vacuum: bool = false
 
 
 func _ready() -> void:

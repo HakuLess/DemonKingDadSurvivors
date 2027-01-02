@@ -10,6 +10,7 @@ const TERRAIN_PILLAR_SCRIPT: Script = preload("res://scripts/terrain_pillar.gd")
 const CHARACTER_CATALOG_SCRIPT: Script = preload("res://scripts/character_catalog.gd")
 const CHARACTER_PORTRAIT_SCRIPT: Script = preload("res://scripts/character_portrait.gd")
 const STORY_CATALOG_SCRIPT: Script = preload("res://scripts/story_catalog.gd")
+const SOUND_MANAGER_SCRIPT: Script = preload("res://scripts/sound_manager.gd")
 
 enum RunState { TITLE, PLAYING, PAUSED, UPGRADING, ENDED, DIALOGUE }
 
@@ -100,8 +101,35 @@ const UPGRADE_POOL: Array[Dictionary] = [
 		"id": "snow_step",
 		"category": "身法·踏雪",
 		"name": "踏雪无痕",
-		"description": "移动速度提升 13%，更易规避地形与弹幕",
+		"description": "移动速度 +13%，【踏雪瞬步】冷却缩短 10%",
 		"accent": Color("82e6f5"),
+	},
+]
+
+const EVOLUTION_POOL: Array[Dictionary] = [
+	{
+		"id": "evo_eclipse",
+		"is_evolution": true,
+		"category": "★ 双途奥义 · 觉醒",
+		"name": "奥义 · 虚无噬月",
+		"description": "【月之扉 × 星云右眼】斩出黑红噬月巨弧，途中牵引聚怪并在终点引爆星云黑洞！",
+		"accent": Color("ff3d7f"),
+	},
+	{
+		"id": "evo_blood_web",
+		"is_evolution": true,
+		"category": "★ 双途奥义 · 觉醒",
+		"name": "奥义 · 血狱剑网",
+		"description": "【第四剑·恋 × 第二剑·虫鸣】剑丝连结飞旋细剑化为血狱绞杀轮，高频切割并爆裂流血！",
+		"accent": Color("ff529a"),
+	},
+	{
+		"id": "evo_black_tempest",
+		"is_evolution": true,
+		"category": "★ 双途奥义 · 觉醒",
+		"name": "奥义 · 黑岚断界",
+		"description": "【第三剑·夏岚 × 第五剑·落叶】黑炎风暴席卷抹除弹幕，并向四周迸射 6 道黑炎追魂叶！",
+		"accent": Color("ff8c42"),
 	},
 ]
 
@@ -125,8 +153,24 @@ var last_run_won: bool = false
 var last_run_earned_essence: int = 0
 var last_run_diff_cfg: Dictionary = {}
 var spawned_elite_indices: Dictionary = {}
+var triggered_wave_indices: Dictionary = {}
 var current_upgrade_choices: Array[String] = []
 var terrain_zones: Array[Dictionary] = []
+var rerolls_left: int = 2
+var sound_manager: Node = null
+
+# Steam-grade Battlefield Micro-Objectives (Relic Chests, Chain Trial Shrines, Field Pickups)
+var relic_chests: Array[Dictionary] = []
+var relic_chests_opened: int = 0
+var active_trial: Dictionary = {}
+var trial_next_time: float = 24.0
+var trials_completed: int = 0
+var trial_bonus_essence: int = 0
+var field_pickups: Array[Dictionary] = []
+var pickup_spawn_timer: float = 19.0
+var pickup_toggle_idx: int = 0
+var wave_surges_triggered: int = 0
+var wave_alert_timer: float = 0.0
 
 # Story beat tracking (intro / mid / pre_boss / victory)
 var run_story_active: bool = true
@@ -184,6 +228,12 @@ var banter_speaker_label: Label
 var banter_text_label: Label
 var banter_timer: float = 0.0
 var banter_show_count: int = 0
+var wave_alert_panel: PanelContainer
+var wave_alert_label: Label
+var build_dock_panel: PanelContainer
+var build_dock_row: HBoxContainer
+var dash_status_label: Label
+var mute_btn: Button
 var hurt_border_top: ColorRect
 var hurt_border_bottom: ColorRect
 var hurt_border_left: ColorRect
@@ -210,6 +260,8 @@ func _ready() -> void:
 	randomize()
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	progression = PROGRESSION_SCRIPT.new(true)
+	sound_manager = SOUND_MANAGER_SCRIPT.new()
+	add_child(sound_manager)
 	current_stage = STAGE_CATALOG_SCRIPT.get_year_config(selected_year)
 	stage_duration = float(current_stage.get("duration", 150.0))
 	_init_weather_particles()
@@ -221,7 +273,13 @@ func _ready() -> void:
 	player.damage_taken.connect(_on_player_damage_taken)
 	player.storm_triggered.connect(_on_storm_triggered)
 	player.leaf_intercepted_orb.connect(_on_leaf_intercepted_orb)
+	player.sword_fired.connect(_on_player_sword_fired)
+	player.dash_executed.connect(_on_player_dash_executed)
+	player.perfect_dodge_triggered.connect(_on_player_perfect_dodge)
+	player.evolution_awakened.connect(_on_player_evolution_awakened)
+	player.eclipse_blast_requested.connect(_on_eclipse_blast_requested)
 	_update_hud()
+	_refresh_build_dock()
 	_show_start_screen()
 	queue_redraw()
 
@@ -276,6 +334,8 @@ func _process(delta: float) -> void:
 	elapsed += delta
 	_process_terrain_zones(delta)
 	_check_scheduled_elites()
+	_check_wave_surges()
+	_process_battlefield_objectives(delta)
 
 	# Mid-stage Story Dialogue Trigger (at 50% stage duration)
 	if run_story_active and not story_mid_shown and not boss_spawned and elapsed >= stage_duration * 0.5 and elapsed < stage_duration:
@@ -308,9 +368,22 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and state == RunState.PLAYING:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed and is_instance_valid(player):
+			var mouse_dir := (get_global_mouse_position() - player.global_position).normalized()
+			player.try_dash(mouse_dir)
+			get_viewport().set_input_as_handled()
+			return
+
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	var key_event := event as InputEventKey
+	if key_event.keycode == KEY_M:
+		_on_toggle_mute()
+		get_viewport().set_input_as_handled()
+		return
+
 	if state == RunState.DIALOGUE:
 		if key_event.keycode == KEY_SPACE or key_event.keycode == KEY_ENTER:
 			_advance_story_line()
@@ -325,6 +398,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_pause_run()
 		elif state == RunState.PAUSED:
 			_resume_run()
+	elif state == RunState.PLAYING:
+		if (key_event.keycode == KEY_SPACE or key_event.keycode == KEY_SHIFT) and is_instance_valid(player):
+			player.try_dash()
+			get_viewport().set_input_as_handled()
 	elif state == RunState.UPGRADING:
 		if key_event.keycode == KEY_1 and current_upgrade_choices.size() >= 1:
 			_choose_upgrade(current_upgrade_choices[0])
@@ -332,6 +409,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_choose_upgrade(current_upgrade_choices[1])
 		elif key_event.keycode == KEY_3 and current_upgrade_choices.size() >= 3:
 			_choose_upgrade(current_upgrade_choices[2])
+		elif key_event.keycode == KEY_R:
+			_reroll_upgrade_choices()
 
 
 func _draw() -> void:
@@ -482,6 +561,67 @@ func _draw() -> void:
 
 	var font := ThemeDB.fallback_font
 	if font != null:
+		# 1. Chain Trial Shrine (锁链试炼阵) on arena floor
+		if not active_trial.is_empty():
+			var tpos: Vector2 = active_trial["pos"]
+			var tr := float(active_trial["radius"])
+			var prog := clampf(float(active_trial["progress"]) / 100.0, 0.0, 1.0)
+			var pulse := 0.5 + 0.5 * sin(elapsed * 5.2)
+			draw_circle(tpos, tr, Color(0.95, 0.22, 0.44, 0.11 + prog * 0.14))
+			draw_arc(tpos, tr, 0.0, TAU, 56, Color(1.0, 0.44, 0.62, 0.52 + pulse * 0.25), 2.4, true)
+			draw_arc(tpos, tr - 7.0, -PI * 0.5, -PI * 0.5 + TAU * prog, 48, Color("ffd86b"), 4.6, true)
+			for k in range(6):
+				var ka := elapsed * 0.9 + TAU * float(k) / 6.0
+				draw_line(tpos + Vector2.from_angle(ka) * (tr * 0.38), tpos + Vector2.from_angle(ka + 1.8) * (tr * 0.82), Color(1.0, 0.62, 0.38, 0.28), 1.5)
+			var trial_txt := "⚔ 锁链试炼阵 %d%%（驻留蓄能获免费强化）" % int(round(prog * 100.0))
+			draw_string_outline(font, tpos + Vector2(0, -tr - 12.0), trial_txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 15, 3, Color(0.04, 0.05, 0.09, 0.92))
+			draw_string(font, tpos + Vector2(0, -tr - 12.0), trial_txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 15, Color("ffe28a"))
+			if is_instance_valid(player) and player.global_position.distance_to(tpos) > tr + 40.0:
+				var pdir := player.global_position.direction_to(tpos)
+				var pside := pdir.orthogonal()
+				var tip := player.global_position + pdir * 78.0
+				draw_colored_polygon(PackedVector2Array([tip, tip - pdir * 12.0 + pside * 6.5, tip - pdir * 12.0 - pside * 6.5]), Color(1.0, 0.52, 0.66, 0.88))
+
+		# 2. Field Supply Pickups (星芒磁吸核 & 温热牛奶面包)
+		for pk in field_pickups:
+			var ppos: Vector2 = pk["pos"]
+			var pkind := String(pk["kind"])
+			var bob := sin(elapsed * 4.2 + ppos.x * 0.03) * 3.0
+			if pkind == "magnet_star":
+				draw_circle(ppos, 16.0, Color(0.38, 0.86, 1.0, 0.22))
+				var pts := PackedVector2Array()
+				for si in range(8):
+					var sr := (13.0 if si % 2 == 0 else 5.4)
+					var sa := elapsed * 1.8 + TAU * float(si) / 8.0
+					pts.append(ppos + Vector2(0, bob) + Vector2.from_angle(sa) * sr)
+				draw_colored_polygon(pts, Color("7ef6ff"))
+				draw_circle(ppos + Vector2(0, bob), 3.6, Color.WHITE)
+			else:
+				draw_circle(ppos, 16.0, Color(1.0, 0.62, 0.74, 0.22))
+				draw_circle(ppos + Vector2(0, bob + 1.0), 9.5, Color("f5c07a"))
+				draw_arc(ppos + Vector2(0, bob - 1.5), 8.2, PI, TAU, 14, Color("fff3dc"), 3.6, true)
+				draw_line(ppos + Vector2(-4, bob), ppos + Vector2(4, bob), Color("ff5c7c"), 2.2)
+				draw_line(ppos + Vector2(0, bob - 4), ppos + Vector2(0, bob + 4), Color("ff5c7c"), 2.2)
+
+		# 3. Elite Relic Chests (暗灭遗匣) + Directional Pointer Arrow
+		for ch in relic_chests:
+			var cpos: Vector2 = ch["pos"]
+			var pulse_r := 22.0 + sin(elapsed * 5.0) * 3.5
+			draw_rect(Rect2(cpos + Vector2(-9, -62), Vector2(18, 56)), Color(1.0, 0.82, 0.36, 0.18), true)
+			draw_circle(cpos, pulse_r, Color(1.0, 0.78, 0.32, 0.22))
+			draw_arc(cpos, pulse_r, 0.0, TAU, 32, Color("ffd86b"), 2.2, true)
+			draw_rect(Rect2(cpos + Vector2(-13, -10), Vector2(26, 19)), Color("2a1420"), true)
+			draw_rect(Rect2(cpos + Vector2(-13, -10), Vector2(26, 19)), Color("ffd46b"), false, 2.2)
+			draw_line(cpos + Vector2(-13, -2), cpos + Vector2(13, -2), Color("ffd46b"), 2.0)
+			draw_circle(cpos + Vector2(0, -2), 3.4, Color("ff2e58"))
+			draw_string_outline(font, cpos + Vector2(0, -18), "★暗灭遗匣", HORIZONTAL_ALIGNMENT_CENTER, -1, 13, 3, Color(0.04, 0.05, 0.09, 0.94))
+			draw_string(font, cpos + Vector2(0, -18), "★暗灭遗匣", HORIZONTAL_ALIGNMENT_CENTER, -1, 13, Color("ffe694"))
+			if is_instance_valid(player) and player.global_position.distance_to(cpos) > 190.0:
+				var cdir := player.global_position.direction_to(cpos)
+				var cside := cdir.orthogonal()
+				var ctip := player.global_position + cdir * 66.0
+				draw_colored_polygon(PackedVector2Array([ctip, ctip - cdir * 13.0 + cside * 7.0, ctip - cdir * 13.0 - cside * 7.0]), Color("ffd86b"))
+
 		for ft in floating_texts:
 			var fpos: Vector2 = ft["pos"]
 			var falpha := clampf(float(ft["timer"]) / float(ft["duration"]), 0.0, 1.0)
@@ -564,6 +704,43 @@ func _build_ui() -> void:
 	row.add_child(level_label)
 	row.add_child(score_label)
 	row.add_child(storm_label)
+
+	mute_btn = Button.new()
+	mute_btn.text = "🔊 音效 [M]"
+	mute_btn.custom_minimum_size = Vector2(96, 28)
+	mute_btn.pressed.connect(_on_toggle_mute)
+	row.add_child(mute_btn)
+
+	# Wave Surge / Tactical Event Top-Center Alert Banner
+	wave_alert_panel = PanelContainer.new()
+	wave_alert_panel.position = Vector2(410, 66)
+	wave_alert_panel.custom_minimum_size = Vector2(460, 40)
+	wave_alert_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wave_alert_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.18, 0.05, 0.09, 0.94), Color("ff5c7c"), 10))
+	wave_alert_panel.visible = false
+	root.add_child(wave_alert_panel)
+
+	wave_alert_label = _make_label("⚠ 群狼合围！利用【踏雪瞬步】撕开缺口！", 15)
+	wave_alert_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	wave_alert_label.modulate = Color("ffe39e")
+	wave_alert_panel.add_child(wave_alert_label)
+
+	# Bottom-Left Equipped Build & Active Dash Dock (Steam Survivors-style Build Visibility)
+	build_dock_panel = PanelContainer.new()
+	build_dock_panel.position = Vector2(16, 658)
+	build_dock_panel.custom_minimum_size = Vector2(420, 46)
+	build_dock_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	build_dock_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.07, 0.13, 0.90), Color(0.36, 0.50, 0.70, 0.85), 8))
+	build_dock_panel.visible = false
+	root.add_child(build_dock_panel)
+
+	build_dock_row = HBoxContainer.new()
+	build_dock_row.add_theme_constant_override("separation", 8)
+	build_dock_panel.add_child(build_dock_row)
+
+	dash_status_label = _make_label("⚡[Space]瞬步 就绪", 13)
+	dash_status_label.modulate = Color("7ef6ff")
+	build_dock_row.add_child(dash_status_label)
 
 	# Stage Boss Top-Center Health Bar
 	boss_bar_panel = PanelContainer.new()
@@ -1070,7 +1247,7 @@ func _show_start_screen() -> void:
 	stage_heading.modulate = accent
 	detail_col.add_child(stage_heading)
 
-	var terrain_line := _make_label("特色地形：%s（剑击触发共鸣冲击波）  ｜  四段《风色幻想》大立绘剧情：开场 / 中盘 / 战前 / 斩首收官" % String(current_stage.get("terrain_label", "")), 13)
+	var terrain_line := _make_label("主动身法：[Space/右键] 踏雪瞬步 & 刹那见切  ｜  双途共鸣奥义 + 暗灭遗匣 + 锁链试炼阵  ｜  特色地形：%s" % String(current_stage.get("terrain_label", "")), 13)
 	terrain_line.modulate = Color("9be4ff")
 	detail_col.add_child(terrain_line)
 
@@ -1330,10 +1507,27 @@ func _start_run(year_num: int = -1, with_story: Variant = null) -> void:
 	resonance_blast_count = 0
 	resonance_bark_shown = false
 	banter_timer = 0.0
+	rerolls_left = 2
+	relic_chests.clear()
+	relic_chests_opened = 0
+	active_trial.clear()
+	trial_next_time = 24.0
+	trials_completed = 0
+	trial_bonus_essence = 0
+	field_pickups.clear()
+	pickup_spawn_timer = 19.0
+	pickup_toggle_idx = 0
+	wave_surges_triggered = 0
+	wave_alert_timer = 0.0
+	triggered_wave_indices.clear()
 	if combo_panel != null:
 		combo_panel.visible = false
 	if banter_panel != null:
 		banter_panel.visible = false
+	if wave_alert_panel != null:
+		wave_alert_panel.visible = false
+	if build_dock_panel != null:
+		build_dock_panel.visible = true
 	camera_shake = 0.0
 	camera_kick_offset = Vector2.ZERO
 	hurt_vignette_alpha = 0.0
@@ -1347,6 +1541,9 @@ func _start_run(year_num: int = -1, with_story: Variant = null) -> void:
 	player.controls_enabled = true
 	_build_stage_terrain()
 	overlay.visible = false
+	if sound_manager != null:
+		sound_manager.call("start_bgm")
+	_refresh_build_dock()
 	_update_hud()
 	queue_redraw()
 
@@ -1567,6 +1764,8 @@ func _on_pillar_resonance_triggered(world_pos: Vector2, theme: String, radius: f
 	})
 	add_camera_shake(5.2)
 	_trigger_hit_stop(2, 0.28)
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "resonance", 1.0, -2.5, 0.05)
 	if not resonance_bark_shown:
 		resonance_bark_shown = true
 		_show_battle_banter("resonance")
@@ -1591,6 +1790,8 @@ func _on_pillar_resonance_triggered(world_pos: Vector2, theme: String, radius: f
 func _on_boss_enraged(boss_name: String) -> void:
 	add_camera_shake(9.5)
 	_trigger_hit_stop(3, 0.22)
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "warning", 0.92, -2.0, 0.05)
 	_show_battle_banter("boss_rage")
 	boss_bar_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.18, 0.05, 0.10, 0.96), Color("ff2e58"), 12))
 	if is_instance_valid(active_boss):
@@ -1622,6 +1823,8 @@ func _on_boss_health_changed(current: int, maximum: int, boss_name: String) -> v
 func _on_stage_boss_defeated(world_position: Vector2, value: int, _is_elite: bool) -> void:
 	defeated_count += 1
 	player.on_enemy_killed()
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "evolution", 1.0, -2.0, 0.0)
 	_spawn_shatter_and_scar(world_position, Color("ffe078"), 10, 38.0)
 	defeat_effects.append({
 		"pos": world_position,
@@ -1666,6 +1869,12 @@ func _return_to_title() -> void:
 		combo_panel.visible = false
 	if banter_panel != null:
 		banter_panel.visible = false
+	if wave_alert_panel != null:
+		wave_alert_panel.visible = false
+	if build_dock_panel != null:
+		build_dock_panel.visible = false
+	if sound_manager != null:
+		sound_manager.call("stop_bgm")
 	dialogue_root.visible = false
 	player.controls_enabled = false
 	player.reset_for_run()
@@ -1689,11 +1898,18 @@ func _end_run(won: bool, _bonus_xp: int = 0) -> void:
 		combo_panel.visible = false
 	if banter_panel != null:
 		banter_panel.visible = false
+	if wave_alert_panel != null:
+		wave_alert_panel.visible = false
+	if build_dock_panel != null:
+		build_dock_panel.visible = false
+	if sound_manager != null:
+		sound_manager.call("stop_bgm")
+		sound_manager.call("play_sfx", "evolution" if won else "hurt", 1.0, -3.0, 0.0)
 	dialogue_root.visible = false
 	get_tree().paused = true
 
 	var boss_dict: Dictionary = current_stage.get("boss", {})
-	var clear_bonus := int(boss_dict.get("clear_essence", 4))
+	var clear_bonus := int(boss_dict.get("clear_essence", 4)) + trial_bonus_essence
 	last_run_earned_essence = int(progression.call("record_run_result", selected_year, won, defeated_count, elapsed, clear_bonus))
 	_render_end_screen()
 
@@ -1822,8 +2038,14 @@ func _open_upgrade(forced_ids: Array[String] = []) -> void:
 	_restore_time_scale()
 	state = RunState.UPGRADING
 	get_tree().paused = true
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "level_up", 1.0, -3.5, 0.02)
+	_render_upgrade_overlay(forced_ids)
+
+
+func _render_upgrade_overlay(forced_ids: Array[String] = []) -> void:
 	_clear_overlay()
-	overlay_panel.custom_minimum_size = Vector2(860, 0)
+	overlay_panel.custom_minimum_size = Vector2(880, 0)
 	overlay_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.10, 0.16, 0.97), Color(0.42, 0.54, 0.74, 0.9), 18))
 
 	var heading := _make_label("六剑 × 暗灭觉醒！选择一项强化（等级 %d）" % level, 24)
@@ -1831,7 +2053,7 @@ func _open_upgrade(forced_ids: Array[String] = []) -> void:
 	heading.modulate = Color("f4f8ff")
 	overlay_card.add_child(heading)
 
-	var hint := _make_label("双路线并行构筑｜横向选择卡牌或按数字键 [1] [2] [3]", 14)
+	var hint := _make_label("凑齐双途配方可觉醒【★共鸣奥义】｜按键 [1][2][3] 选卡，按 [R] 重随剑意", 14)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.modulate = Color("9ab0cc")
 	overlay_card.add_child(hint)
@@ -1844,14 +2066,29 @@ func _open_upgrade(forced_ids: Array[String] = []) -> void:
 	var picks: Array[Dictionary] = []
 	if not forced_ids.is_empty():
 		for fid in forced_ids:
-			for entry in UPGRADE_POOL:
-				if String(entry["id"]) == fid:
-					picks.append(entry)
+			var found := false
+			for evo_entry in EVOLUTION_POOL:
+				if String(evo_entry["id"]) == fid:
+					picks.append(evo_entry)
+					found = true
 					break
+			if not found:
+				for entry in UPGRADE_POOL:
+					if String(entry["id"]) == fid:
+						picks.append(entry)
+						break
 	else:
+		var ready_evos := player.get_ready_evolutions()
+		for eid in ready_evos:
+			for evo_entry in EVOLUTION_POOL:
+				if String(evo_entry["id"]) == eid and picks.size() < 2:
+					picks.append(evo_entry)
 		var pool := UPGRADE_POOL.duplicate()
 		pool.shuffle()
-		picks = pool.slice(0, 3)
+		for entry in pool:
+			if picks.size() >= 3:
+				break
+			picks.append(entry)
 
 	current_upgrade_choices.clear()
 	for idx in range(picks.size()):
@@ -1860,18 +2097,90 @@ func _open_upgrade(forced_ids: Array[String] = []) -> void:
 		current_upgrade_choices.append(up_id)
 		cards_row.add_child(_build_upgrade_card(choice, idx + 1))
 
+	var bottom_bar := HBoxContainer.new()
+	bottom_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	bottom_bar.add_theme_constant_override("separation", 16)
+	overlay_card.add_child(bottom_bar)
+
+	var reroll_btn := Button.new()
+	reroll_btn.custom_minimum_size = Vector2(248, 36)
+	reroll_btn.text = "🎲 重随剑意 [R]（剩余 %d 次）" % rerolls_left
+	reroll_btn.disabled = rerolls_left <= 0
+	reroll_btn.pressed.connect(_reroll_upgrade_choices)
+	bottom_bar.add_child(reroll_btn)
+
+
+func _reroll_upgrade_choices() -> void:
+	if state != RunState.UPGRADING or rerolls_left <= 0:
+		return
+	var prev_ids := current_upgrade_choices.duplicate()
+	rerolls_left -= 1
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "xp_pickup", 1.25, -4.0, 0.0)
+	var pool := UPGRADE_POOL.duplicate()
+	pool.shuffle()
+	var forced: Array[String] = []
+	for eid in player.get_ready_evolutions():
+		if forced.size() < 1:
+			forced.append(eid)
+	for entry in pool:
+		var cid := String(entry["id"])
+		if not prev_ids.has(cid) and not forced.has(cid):
+			forced.append(cid)
+			if forced.size() >= 3:
+				break
+	for entry in pool:
+		var cid := String(entry["id"])
+		if not forced.has(cid) and forced.size() < 3:
+			forced.append(cid)
+	_render_upgrade_overlay(forced)
+
+
+func _get_synergy_hint(up_id: String) -> String:
+	if player == null:
+		return ""
+	match up_id:
+		"yue_zhi_fei":
+			if player.evo_eclipse_active:
+				return "★ 已觉醒：虚无噬月"
+			return "✦ 共鸣：星云右眼(Lv.%d/2) → 虚无噬月" % player.nebula_eye_level
+		"hell_nebula":
+			if player.evo_eclipse_active:
+				return "★ 已觉醒：虚无噬月"
+			return "✦ 共鸣：月之扉(Lv.%d/2) → 虚无噬月" % player.moon_gate_level
+		"jian_lian":
+			if player.evo_blood_web_active:
+				return "★ 已觉醒：血狱剑网"
+			return "✦ 共鸣：虫鸣(Lv.%d/2) → 血狱剑网" % player.get_skill_level("chongming")
+		"chongming":
+			if player.evo_blood_web_active:
+				return "★ 已觉醒：血狱剑网"
+			return "✦ 共鸣：第四剑·恋(Lv.%d/2) → 血狱剑网" % player.lian_level
+		"storm_wider", "storm_stronger":
+			if player.evo_black_tempest_active:
+				return "★ 已觉醒：黑岚断界"
+			return "✦ 共鸣：第五剑·落叶(Lv.%d/2) → 黑岚断界" % player.luoye_level
+		"jian_luoye":
+			if player.evo_black_tempest_active:
+				return "★ 已觉醒：黑岚断界"
+			var st := player.get_skill_level("storm_wider") + player.get_skill_level("storm_stronger")
+			return "✦ 共鸣：夏岚合计(Lv.%d/3) → 黑岚断界" % st
+	return ""
+
 
 func _build_upgrade_card(choice: Dictionary, slot_num: int) -> PanelContainer:
 	var up_id := String(choice["id"])
-	var accent: Color = choice["accent"]
+	var is_evo := bool(choice.get("is_evolution", false))
+	var accent: Color = Color("ffd86b") if is_evo else choice["accent"]
 	var cur_lv := player.get_skill_level(up_id)
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(254, 306)
-	card.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.08, 0.13, 0.98), accent, 16))
+	card.custom_minimum_size = Vector2(262, 326)
+	var bg_c := Color(0.14, 0.08, 0.14, 0.99) if is_evo else Color(0.06, 0.08, 0.13, 0.98)
+	card.add_theme_stylebox_override("panel", _make_panel_style(bg_c, accent, 15))
 
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 10)
+	col.add_theme_constant_override("separation", 8)
 	card.add_child(col)
 
 	var top_meta := HBoxContainer.new()
@@ -1881,34 +2190,41 @@ func _build_upgrade_card(choice: Dictionary, slot_num: int) -> PanelContainer:
 	cat_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_meta.add_child(cat_label)
 
-	var lv_text := "新习得!" if cur_lv == 0 else ("Lv.%d → Lv.%d" % [cur_lv, cur_lv + 1])
+	var lv_text := "★超武质变!" if is_evo else ("新习得!" if cur_lv == 0 else ("Lv.%d → Lv.%d" % [cur_lv, cur_lv + 1]))
 	var lv_label := _make_label(lv_text, 13)
-	lv_label.modulate = Color("ffe082") if cur_lv == 0 else Color("9be7ff")
+	lv_label.modulate = Color("ffe082") if (is_evo or cur_lv == 0) else Color("9be7ff")
 	top_meta.add_child(lv_label)
 
 	var icon_holder := CenterContainer.new()
-	icon_holder.custom_minimum_size = Vector2(0, 78)
+	icon_holder.custom_minimum_size = Vector2(0, 76)
 	col.add_child(icon_holder)
 	var icon := SKILL_ICON_SCRIPT.new() as Control
-	icon.call("configure", up_id, accent, 68.0)
+	icon.call("configure", up_id, choice["accent"], 68.0)
 	icon_holder.add_child(icon)
 
-	var name_label := _make_label(String(choice["name"]), 20)
+	var name_label := _make_label(String(choice["name"]), 19)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_label.modulate = Color("f6f9ff")
+	name_label.modulate = Color("fff0a8") if is_evo else Color("f6f9ff")
 	col.add_child(name_label)
 
-	var desc_label := _make_label(String(choice["description"]), 14)
+	var desc_label := _make_label(String(choice["description"]), 13)
 	desc_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	desc_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc_label.custom_minimum_size = Vector2(0, 52)
+	desc_label.custom_minimum_size = Vector2(0, 48)
 	desc_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	desc_label.modulate = Color("c5d4e8")
+	desc_label.modulate = Color("dce6f5") if is_evo else Color("c5d4e8")
 	col.add_child(desc_label)
 
+	var syn_text := "★ 双途合流 · 永久质变形态" if is_evo else _get_synergy_hint(up_id)
+	if not syn_text.is_empty():
+		var syn_lbl := _make_label(syn_text, 11)
+		syn_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		syn_lbl.modulate = Color("ffd86b") if (is_evo or syn_text.begins_with("★")) else Color("9be4ff")
+		col.add_child(syn_lbl)
+
 	var btn := Button.new()
-	btn.text = "[%d] 选择强化" % slot_num
-	btn.custom_minimum_size = Vector2(0, 40)
+	btn.text = ("[%d] ★ 觉醒奥义" % slot_num) if is_evo else ("[%d] 选择强化" % slot_num)
+	btn.custom_minimum_size = Vector2(0, 38)
 	btn.pressed.connect(Callable(self, "_choose_upgrade").bind(up_id))
 	col.add_child(btn)
 
@@ -1921,6 +2237,7 @@ func _choose_upgrade(upgrade_id: String) -> void:
 	_get_tree_unpause()
 	state = RunState.PLAYING
 	overlay.visible = false
+	_refresh_build_dock()
 	_update_hud()
 
 
@@ -2005,6 +2322,8 @@ func _spawn_specific_enemy(enemy_type: int, custom_pos: Vector2 = Vector2.INF) -
 		PrototypeEnemy.Archetype.ELITE_WARDEN:
 			base_hp = 34
 			base_spd = 66.0
+			if sound_manager != null:
+				sound_manager.call("play_sfx", "warning", 1.05, -3.5, 0.05)
 			_show_battle_banter("elite")
 			floating_texts.append({
 				"pos": enemy.global_position + Vector2(0, -34),
@@ -2117,6 +2436,16 @@ func _on_enemy_damaged(world_position: Vector2, amount: int, source_tag: String,
 			slash_len = 38.0
 			slash_w = 6.0
 			is_cross = true
+		"perfect_dodge":
+			num_col = Color("fff0a8")
+			spark_col = Color("7ef6ff")
+			font_sz = 22
+			slash_len = 44.0
+			slash_w = 6.8
+			is_cross = true
+
+	if sound_manager != null and not killed:
+		sound_manager.call("play_sfx", "hit", randf_range(0.92, 1.12), -7.5, 0.042)
 
 	# Update Combo Slash Counter
 	combo_count += 1
@@ -2223,6 +2552,8 @@ func _spawn_shatter_and_scar(world_position: Vector2, col: Color, shard_count: i
 func _on_player_damage_taken(amount: int, current: int, maximum: int) -> void:
 	hurt_vignette_alpha = 0.68
 	add_camera_shake(7.4)
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "hurt", 1.0, -2.5, 0.05)
 	floating_texts.append({
 		"pos": player.global_position + Vector2(0, -24),
 		"vel": Vector2(0, -54),
@@ -2265,6 +2596,8 @@ func _apply_hurt_frame_alpha(alpha_val: float) -> void:
 
 func _on_storm_triggered(origin: Vector2, radius: float, hit_count: int) -> void:
 	add_camera_shake(minf(3.8 + float(hit_count) * 0.6, 7.5))
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "heavy_slash", 1.08, -4.5, 0.08)
 	if hit_count >= 2:
 		_trigger_hit_stop(2, 0.26)
 	for pillar in get_tree().get_nodes_in_group("terrain_pillars"):
@@ -2281,6 +2614,8 @@ func _on_storm_triggered(origin: Vector2, radius: float, hit_count: int) -> void
 func _on_enemy_defeated(world_position: Vector2, value: int, is_elite: bool = false) -> void:
 	defeated_count += 1
 	player.on_enemy_killed()
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "kill", 0.85 if is_elite else randf_range(0.95, 1.15), -4.5 if is_elite else -6.8, 0.035)
 	var orb := ORB_SCRIPT.new() as PrototypeExperienceOrb
 	orb.amount = value
 	orb.global_position = world_position
@@ -2296,6 +2631,7 @@ func _on_enemy_defeated(world_position: Vector2, value: int, is_elite: bool = fa
 	if is_elite:
 		add_camera_shake(7.5)
 		_trigger_hit_stop(3, 0.22)
+		_spawn_relic_chest(world_position)
 	queue_redraw()
 	_update_hud()
 
@@ -2365,6 +2701,14 @@ func _update_visual_effects(delta: float) -> void:
 			banter_panel.modulate.a = clampf(banter_timer / 0.45, 0.0, 1.0)
 			if banter_timer <= 0.0:
 				banter_panel.visible = false
+
+	if wave_alert_timer > 0.0 and state == RunState.PLAYING:
+		wave_alert_timer = maxf(wave_alert_timer - delta, 0.0)
+		if wave_alert_panel != null:
+			wave_alert_panel.position.y = 124.0 if (boss_bar_panel != null and boss_bar_panel.visible) else 66.0
+			wave_alert_panel.modulate.a = clampf(wave_alert_timer / 0.4, 0.0, 1.0)
+			if wave_alert_timer <= 0.0:
+				wave_alert_panel.visible = false
 
 	if not slash_effects.is_empty():
 		var next_sl: Array[Dictionary] = []
@@ -2442,6 +2786,8 @@ func _collect_experience(delta: float) -> void:
 		if dist_sq <= collect_sq:
 			orb.remove_from_group("experience_orbs")
 			orb.queue_free()
+			if sound_manager != null:
+				sound_manager.call("play_xp_pickup")
 			experience += orb.amount
 			if experience >= experience_to_next:
 				experience -= experience_to_next
@@ -2449,6 +2795,8 @@ func _collect_experience(delta: float) -> void:
 				experience_to_next += 2
 				_open_upgrade()
 				return
+		elif orb.force_vacuum:
+			orb.global_position = orb.global_position.move_toward(player.global_position, 780.0 * delta)
 		elif dist_sq <= magnet_sq:
 			orb.global_position = orb.global_position.move_toward(player.global_position, ORB_PULL_SPEED * delta)
 
@@ -2482,6 +2830,461 @@ func _update_hud() -> void:
 	else:
 		storm_label.text = "夏岚 %.1f秒" % player.storm_skill_timer
 		storm_label.modulate = Color("ffd584")
+	if dash_status_label != null:
+		if player.dash_cooldown_timer <= 0.0:
+			dash_status_label.text = "⚡[Space]瞬步 就绪"
+			dash_status_label.modulate = Color("7ef6ff")
+		else:
+			dash_status_label.text = "⚡瞬步 %.1fs" % player.dash_cooldown_timer
+			dash_status_label.modulate = Color("9ab4d4")
+
+
+func _on_toggle_mute() -> void:
+	if sound_manager == null:
+		return
+	var is_muted := bool(sound_manager.call("toggle_mute"))
+	if mute_btn != null:
+		mute_btn.text = "🔇 静音 [M]" if is_muted else "🔊 音效 [M]"
+
+
+func _refresh_build_dock() -> void:
+	if build_dock_row == null or not is_instance_valid(player):
+		return
+	for child in build_dock_row.get_children():
+		if child != dash_status_label:
+			child.free()
+
+	# Display awakened Dual-Track Evolutions first in bright gold, then active learned skills
+	var evo_badges := [
+		{"id": "evo_eclipse", "short": "★噬月", "accent": Color("ff3d7f")},
+		{"id": "evo_blood_web", "short": "★血网", "accent": Color("ff529a")},
+		{"id": "evo_black_tempest", "short": "★黑岚", "accent": Color("ff8c42")},
+	]
+	for eb in evo_badges:
+		var eid := String(eb["id"])
+		if player.is_evolution_unlocked(eid):
+			var slot := HBoxContainer.new()
+			slot.add_theme_constant_override("separation", 3)
+			var ic := SKILL_ICON_SCRIPT.new() as Control
+			ic.call("configure", eid, eb["accent"], 26.0)
+			slot.add_child(ic)
+			var lb := _make_label(String(eb["short"]), 12)
+			lb.modulate = Color("ffe082")
+			slot.add_child(lb)
+			build_dock_row.add_child(slot)
+
+	var tracked_skills := [
+		{"id": "anmie_damage", "accent": Color("ef3e5b")},
+		{"id": "jian_shang", "accent": Color("b8e7ff")},
+		{"id": "chongming", "accent": Color("4ce8c8")},
+		{"id": "storm_wider", "accent": Color("58bfff")},
+		{"id": "jian_lian", "accent": Color("f472d0")},
+		{"id": "jian_luoye", "accent": Color("b6f478")},
+		{"id": "yue_zhi_fei", "accent": Color("d6ecff")},
+		{"id": "hell_nebula", "accent": Color("df58ff")},
+		{"id": "hell_minion", "accent": Color("9b6bff")},
+		{"id": "snow_step", "accent": Color("82e6f5")},
+	]
+	var shown := 0
+	for sk in tracked_skills:
+		if shown >= 7:
+			break
+		var sid := String(sk["id"])
+		var lv := player.get_skill_level(sid)
+		if sid == "storm_wider":
+			lv = player.get_skill_level("storm_wider") + player.get_skill_level("storm_stronger") - 1
+		if lv <= 0:
+			continue
+		shown += 1
+		var slot := HBoxContainer.new()
+		slot.add_theme_constant_override("separation", 2)
+		var ic := SKILL_ICON_SCRIPT.new() as Control
+		ic.call("configure", sid, sk["accent"], 24.0)
+		slot.add_child(ic)
+		var lb := _make_label("L%d" % lv, 11)
+		lb.modulate = Color("dce8fa")
+		slot.add_child(lb)
+		build_dock_row.add_child(slot)
+
+
+func _on_player_sword_fired(kind: String) -> void:
+	if sound_manager == null:
+		return
+	if kind == "eclipse_gate" or kind == "moon_gate":
+		sound_manager.call("play_sfx", "heavy_slash", 0.96 if kind == "eclipse_gate" else 1.06, -4.2, 0.08)
+	else:
+		sound_manager.call("play_sfx", "slash", randf_range(0.94, 1.10), -7.8, 0.07)
+
+
+func _on_player_dash_executed(_world_pos: Vector2, _dir: Vector2) -> void:
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "dash", randf_range(0.96, 1.06), -4.5, 0.04)
+	_update_hud()
+
+
+func _on_player_perfect_dodge(world_pos: Vector2, _hit_count: int) -> void:
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "perfect_dodge", 1.0, -1.8, 0.02)
+	add_camera_shake(6.2)
+	_trigger_hit_stop(3, 0.20)
+	defeat_effects.append({
+		"pos": world_pos,
+		"timer": 0.34,
+		"duration": 0.34,
+		"max_radius": 136.0,
+		"color": Color("7ef6ff"),
+	})
+	for i in range(4):
+		slash_effects.append({
+			"pos": world_pos,
+			"angle": float(i) * PI * 0.25 + 0.2,
+			"length": 54.0,
+			"width": 6.4,
+			"color": Color("ff4d79") if i % 2 == 0 else Color("7ef6ff"),
+			"cross": false,
+			"timer": 0.24,
+			"duration": 0.24,
+		})
+	var bonus_orb := ORB_SCRIPT.new() as PrototypeExperienceOrb
+	bonus_orb.amount = 3
+	bonus_orb.force_vacuum = true
+	bonus_orb.global_position = world_pos + Vector2(0, -18)
+	add_child(bonus_orb)
+	floating_texts.append({
+		"pos": world_pos + Vector2(0, -36),
+		"vel": Vector2(0, -34),
+		"text": "⚡ 刹那见切！冷却返还 + 反击破弹！",
+		"color": Color("7ef6ff"),
+		"size": 20,
+		"timer": 1.15,
+		"duration": 1.15,
+	})
+
+
+func _on_player_evolution_awakened(evo_id: String) -> void:
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "evolution", 1.0, -1.5, 0.0)
+	add_camera_shake(9.0)
+	_show_battle_banter("evolution")
+	var evo_title := "双途共鸣奥义"
+	for entry in EVOLUTION_POOL:
+		if String(entry["id"]) == evo_id:
+			evo_title = String(entry["name"])
+			break
+	defeat_effects.append({
+		"pos": player.global_position,
+		"timer": 0.50,
+		"duration": 0.50,
+		"max_radius": 148.0,
+		"color": Color("ffd86b"),
+	})
+	floating_texts.append({
+		"pos": player.global_position + Vector2(0, -54),
+		"vel": Vector2(0, -24),
+		"text": "★ 双途觉醒：%s！" % evo_title,
+		"color": Color("ffe680"),
+		"size": 23,
+		"timer": 1.85,
+		"duration": 1.85,
+	})
+	_refresh_build_dock()
+
+
+func _on_eclipse_blast_requested(world_pos: Vector2, blast_dmg: int) -> void:
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "resonance", 0.86, -3.5, 0.06)
+	defeat_effects.append({
+		"pos": world_pos,
+		"timer": 0.38,
+		"duration": 0.38,
+		"max_radius": 118.0,
+		"color": Color("ff2e78"),
+	})
+	add_camera_shake(4.8)
+	var r_sq := 118.0 * 118.0
+	for candidate in get_tree().get_nodes_in_group("enemies"):
+		if not is_instance_valid(candidate):
+			continue
+		var enemy := candidate as Node2D
+		if enemy != null and enemy.global_position.distance_squared_to(world_pos) <= r_sq:
+			var pull_in := enemy.global_position.direction_to(world_pos) * 140.0
+			enemy.call("take_damage", blast_dmg, pull_in, "curse_blast")
+
+
+func _check_wave_surges() -> void:
+	if boss_spawned:
+		return
+	var wave_times := [34.0, 82.0, 145.0, 220.0, 310.0, 420.0]
+	for idx in range(wave_times.size()):
+		var wt := float(wave_times[idx])
+		if wt >= stage_duration - 14.0:
+			continue
+		if triggered_wave_indices.has(idx):
+			continue
+		if elapsed >= wt:
+			triggered_wave_indices[idx] = true
+			var kind := "encirclement" if idx % 2 == 0 else "charger_pack"
+			_trigger_wave_surge(kind)
+
+
+func _trigger_wave_surge(surge_kind: String = "encirclement") -> void:
+	if not is_instance_valid(player):
+		return
+	wave_surges_triggered += 1
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "warning", 1.12, -2.5, 0.05)
+	_show_battle_banter("wave_surge")
+	if surge_kind == "charger_pack":
+		if wave_alert_panel != null:
+			wave_alert_label.text = "⚠ 猎杀突袭队逼近！看准地面红色预警线【踏雪瞬步】反击！"
+			wave_alert_panel.visible = true
+			wave_alert_timer = 3.2
+		var base_a := randf_range(0.0, TAU)
+		var flank_center := player.global_position + Vector2.from_angle(base_a) * 320.0
+		var perp := Vector2.from_angle(base_a).orthogonal()
+		for i in range(4):
+			var sp := flank_center + perp * (float(i) - 1.5) * 48.0
+			sp = Vector2(clampf(sp.x, -880.0, 880.0), clampf(sp.y, -580.0, 580.0))
+			var wolf := _spawn_specific_enemy(PrototypeEnemy.Archetype.BEAST_CHARGER, sp)
+			if wolf != null:
+				wolf.dash_cooldown_timer = 0.08
+	else:
+		if wave_alert_panel != null:
+			wave_alert_label.text = "⚠ 群狼合围！360° 包围圈收紧，杀开缺口夺取星芒磁吸核！"
+			wave_alert_panel.visible = true
+			wave_alert_timer = 3.2
+		for i in range(8):
+			var a := TAU * float(i) / 8.0 + 0.2
+			var sp := player.global_position + Vector2.from_angle(a) * 340.0
+			sp = Vector2(clampf(sp.x, -885.0, 885.0), clampf(sp.y, -585.0, 585.0))
+			var etype := PrototypeEnemy.Archetype.BEAST_CHARGER if i % 3 == 0 else PrototypeEnemy.Archetype.ASSASSIN
+			_spawn_specific_enemy(etype, sp)
+	_spawn_field_pickup("magnet_star")
+
+
+func _spawn_relic_chest(world_pos: Vector2) -> void:
+	var clamped := Vector2(clampf(world_pos.x, -850.0, 850.0), clampf(world_pos.y, -550.0, 550.0))
+	relic_chests.append({"pos": clamped})
+	floating_texts.append({
+		"pos": clamped + Vector2(0, -28),
+		"vel": Vector2(0, -22),
+		"text": "★ 精英掉落【暗灭遗匣】！",
+		"color": Color("ffd86b"),
+		"size": 19,
+		"timer": 1.4,
+		"duration": 1.4,
+	})
+
+
+func _spawn_field_pickup(kind: String = "", custom_pos: Vector2 = Vector2.INF) -> void:
+	if field_pickups.size() >= 4 or not is_instance_valid(player):
+		return
+	var pkind := kind
+	if pkind.is_empty():
+		pkind = "magnet_star" if pickup_toggle_idx % 2 == 0 else "milk_bread"
+		pickup_toggle_idx += 1
+	var pos := custom_pos
+	if pos == Vector2.INF:
+		var ang := randf_range(0.0, TAU)
+		pos = player.global_position + Vector2.from_angle(ang) * randf_range(220.0, 360.0)
+	pos = Vector2(clampf(pos.x, -840.0, 840.0), clampf(pos.y, -540.0, 540.0))
+	field_pickups.append({"pos": pos, "kind": pkind})
+
+
+func _spawn_chain_trial(custom_pos: Vector2 = Vector2.INF) -> void:
+	if not is_instance_valid(player):
+		return
+	var pos := custom_pos
+	if pos == Vector2.INF:
+		var ang := randf_range(0.0, TAU)
+		pos = player.global_position + Vector2.from_angle(ang) * 260.0
+	pos = Vector2(clampf(pos.x, -740.0, 740.0), clampf(pos.y, -440.0, 440.0))
+	active_trial = {
+		"pos": pos,
+		"radius": 106.0,
+		"progress": 0.0,
+		"time_left": 24.0,
+		"guard_timer": 0.8,
+		"guards_spawned": 0,
+	}
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "chest", 0.88, -4.5, 0.05)
+	_show_battle_banter("trial")
+	floating_texts.append({
+		"pos": pos + Vector2(0, -42),
+		"vel": Vector2(0, -20),
+		"text": "⚔ 锁链试炼阵开启！踏入阵心蓄能夺取奖励！",
+		"color": Color("ffe28a"),
+		"size": 18,
+		"timer": 1.6,
+		"duration": 1.6,
+	})
+
+
+func _trigger_full_map_magnet() -> int:
+	var count := 0
+	for candidate in get_tree().get_nodes_in_group("experience_orbs"):
+		if not is_instance_valid(candidate):
+			continue
+		var orb := candidate as PrototypeExperienceOrb
+		if orb != null:
+			orb.force_vacuum = true
+			count += 1
+	return count
+
+
+func _process_battlefield_objectives(delta: float) -> void:
+	if not is_instance_valid(player):
+		return
+
+	# 1. Periodic Field Pickups
+	pickup_spawn_timer -= delta
+	if pickup_spawn_timer <= 0.0:
+		pickup_spawn_timer = 23.0
+		_spawn_field_pickup()
+
+	var next_pickups: Array[Dictionary] = []
+	for pk in field_pickups:
+		var ppos: Vector2 = pk["pos"]
+		if player.global_position.distance_squared_to(ppos) <= 34.0 * 34.0:
+			var pkind := String(pk["kind"])
+			if sound_manager != null:
+				sound_manager.call("play_sfx", "chest", 1.18, -3.5, 0.02)
+			if pkind == "magnet_star":
+				_trigger_full_map_magnet()
+				experience += 2
+				floating_texts.append({
+					"pos": ppos + Vector2(0, -18),
+					"vel": Vector2(0, -34),
+					"text": "✦ 星芒磁吸！全场经验汇聚！",
+					"color": Color("7ef6ff"),
+					"size": 19,
+					"timer": 1.1,
+					"duration": 1.1,
+				})
+			else:
+				player.heal(3)
+				player.speed_boost_timer = 5.0
+				floating_texts.append({
+					"pos": ppos + Vector2(0, -18),
+					"vel": Vector2(0, -34),
+					"text": "🍞 温热补给：生命+3 · 疾行5秒！",
+					"color": Color("ffa8c2"),
+					"size": 19,
+					"timer": 1.1,
+					"duration": 1.1,
+				})
+		else:
+			next_pickups.append(pk)
+	field_pickups = next_pickups
+
+	# 2. Elite Relic Chests (暗灭遗匣)
+	var next_chests: Array[Dictionary] = []
+	for ch in relic_chests:
+		var cpos: Vector2 = ch["pos"]
+		if player.global_position.distance_squared_to(cpos) <= 38.0 * 38.0:
+			relic_chests_opened += 1
+			rerolls_left += 1
+			player.heal(3)
+			_trigger_full_map_magnet()
+			if sound_manager != null:
+				sound_manager.call("play_sfx", "chest", 1.0, -2.0, 0.0)
+			defeat_effects.append({
+				"pos": cpos,
+				"timer": 0.42,
+				"duration": 0.42,
+				"max_radius": 96.0,
+				"color": Color("ffd86b"),
+			})
+			var ready_evos := player.get_ready_evolutions()
+			if not ready_evos.is_empty():
+				player.apply_upgrade(ready_evos[0])
+			else:
+				player.apply_upgrade("anmie_damage")
+				player.apply_upgrade("jian_shang")
+				_refresh_build_dock()
+				floating_texts.append({
+					"pos": cpos + Vector2(0, -28),
+					"vel": Vector2(0, -34),
+					"text": "🎁 开启暗灭遗匣：双剑强化 + 全场吸魂 + 重随+1！",
+					"color": Color("ffe28a"),
+					"size": 20,
+					"timer": 1.45,
+					"duration": 1.45,
+				})
+		else:
+			next_chests.append(ch)
+	relic_chests = next_chests
+
+	# 3. Chain Trial Shrine (锁链试炼阵)
+	if active_trial.is_empty():
+		if not boss_spawned and elapsed >= trial_next_time and elapsed < stage_duration - 16.0:
+			trial_next_time = elapsed + 62.0
+			_spawn_chain_trial()
+	else:
+		var tpos: Vector2 = active_trial["pos"]
+		var tr := float(active_trial["radius"])
+		var t_left := float(active_trial["time_left"]) - delta
+		active_trial["time_left"] = t_left
+		if player.global_position.distance_squared_to(tpos) <= tr * tr:
+			var prog := float(active_trial["progress"]) + 32.0 * delta
+			active_trial["progress"] = prog
+			var gt := float(active_trial["guard_timer"]) - delta
+			var g_spawned := int(active_trial["guards_spawned"])
+			if gt <= 0.0 and g_spawned < 3:
+				gt = 1.25
+				active_trial["guards_spawned"] = g_spawned + 1
+				var ga := TAU * float(g_spawned) / 3.0 + elapsed
+				var gp := tpos + Vector2.from_angle(ga) * (tr + 120.0)
+				gp = Vector2(clampf(gp.x, -880.0, 880.0), clampf(gp.y, -580.0, 580.0))
+				_spawn_specific_enemy(PrototypeEnemy.Archetype.ASSASSIN, gp)
+			active_trial["guard_timer"] = gt
+			if prog >= 100.0:
+				_complete_chain_trial()
+				return
+		if t_left <= 0.0:
+			active_trial.clear()
+
+
+func _complete_chain_trial() -> void:
+	var tpos: Vector2 = active_trial.get("pos", player.global_position)
+	active_trial.clear()
+	trials_completed += 1
+	trial_bonus_essence += 1
+	rerolls_left += 1
+	player.heal(2)
+	_trigger_full_map_magnet()
+	if sound_manager != null:
+		sound_manager.call("play_sfx", "chest", 1.06, -1.8, 0.0)
+	add_camera_shake(7.8)
+	defeat_effects.append({
+		"pos": tpos,
+		"timer": 0.46,
+		"duration": 0.46,
+		"max_radius": 185.0,
+		"color": Color("ffd86b"),
+	})
+	var blast_sq := 190.0 * 190.0
+	for candidate in get_tree().get_nodes_in_group("enemies"):
+		if not is_instance_valid(candidate):
+			continue
+		var enemy := candidate as Node2D
+		if enemy != null and enemy.global_position.distance_squared_to(tpos) <= blast_sq:
+			enemy.call("take_damage", 16, tpos.direction_to(enemy.global_position) * 260.0, "resonance")
+	for pillar in get_tree().get_nodes_in_group("terrain_pillars"):
+		if is_instance_valid(pillar) and pillar.has_method("on_sword_hit"):
+			pillar.call("on_sword_hit", tpos, "trial")
+			break
+	floating_texts.append({
+		"pos": tpos + Vector2(0, -38),
+		"vel": Vector2(0, -28),
+		"text": "🏆 锁链试炼突破！奖励强化 + 晶核+1！",
+		"color": Color("ffe680"),
+		"size": 21,
+		"timer": 1.6,
+		"duration": 1.6,
+	})
+	_open_upgrade()
 
 
 func _clear_run_objects() -> void:
@@ -2493,6 +3296,9 @@ func _clear_run_objects() -> void:
 	spark_particles.clear()
 	floating_texts.clear()
 	terrain_zones.clear()
+	relic_chests.clear()
+	active_trial.clear()
+	field_pickups.clear()
 	for group_name in ["enemies", "experience_orbs", "projectiles", "enemy_projectiles", "terrain_pillars", "stage_boss"]:
 		for node in get_tree().get_nodes_in_group(group_name):
 			node.remove_from_group(group_name)

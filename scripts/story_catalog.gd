@@ -45,6 +45,34 @@ static func get_battle_bark(year_num: int, trigger_kind: String) -> Dictionary:
 				"speaker": "白痴 · 借势破敌",
 				"text": "地形柱蕴着元素灵脉——剑气震击，借它的冲击波清场！",
 			}
+		"evolution":
+			return {
+				"char_id": "hallelujah",
+				"expr": "tempting",
+				"speaker": "哈雷路亚 · 双途共鸣",
+				"text": "桀哈哈哈！人类的六剑与本大爷的魔狱锁链融为一体——这才是屠神之刃！",
+			}
+		"trial":
+			return {
+				"char_id": "baichi",
+				"expr": "grim",
+				"speaker": "白痴 · 锁链试炼",
+				"text": "试炼阵开启了。守在阵心撑过围攻，夺下魔剑遗泽！",
+			}
+		"wave_surge":
+			if year_num >= 5:
+				return {
+					"char_id": "bread_girl",
+					"expr": "calm",
+					"speaker": "面包 · 合围警报",
+					"text": "爸！四面八方的追兵同时合围过来了，随时准备【踏雪瞬步】突围！",
+				}
+			return {
+				"char_id": "baichi",
+				"expr": "grim",
+				"speaker": "白痴 · 杀阵预警",
+				"text": "包围圈收紧了……看准红线蓄力，用踏雪瞬步切开缺口！",
+			}
 		_:
 			return {
 				"char_id": "baichi",
